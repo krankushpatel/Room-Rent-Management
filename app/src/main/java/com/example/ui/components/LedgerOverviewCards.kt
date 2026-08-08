@@ -1,0 +1,314 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.*
+import com.example.viewmodel.LedgerOverviewState
+
+@Composable
+fun LedgerOverviewCards(
+    state: LedgerOverviewState,
+    onCollectPaymentClick: () -> Unit,
+    onAddBillClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // UNIFIED MAIN KPI CARD WITH COLLECTION GAUGE
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("unified_kpi_card"),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFFFFF0F0), // Soft pink/red tint on left
+                                Color(0xFFFFFFFF),
+                                Color(0xFFF0FDF4)  // Soft green tint on right
+                            )
+                        )
+                    )
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left Column: Total Rent Due (कुल देय रेंट)
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Total Rent Due",
+                            color = Color(0xFF1E293B),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "₹${"%,.0f".format(state.totalRentDue)}",
+                            color = RentDueRed,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+
+                    // Middle Column: Collection Speedometer / Gauge
+                    Box(
+                        modifier = Modifier
+                            .weight(1.1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CollectionGauge(
+                            percentage = if (state.collectionPercentage.isNaN()) 0f else state.collectionPercentage
+                        )
+                    }
+
+                    // Right Column: Received This Month (इस महीने प्राप्त)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Collected This Month",
+                            color = Color(0xFF1E293B),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.End
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "₹${"%,.0f".format(state.receivedThisMonth)}",
+                            color = RentPaidGreen,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                }
+            }
+        }
+
+        // QUICK ACTION BUTTONS ROW (₹ रेंट जमा करें  |  + नया बिल जोड़ें)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Collect Rent (₹ रेंट जमा करें) - Green Pill Button
+            Button(
+                onClick = onCollectPaymentClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("collect_payment_button"),
+                shape = RoundedCornerShape(26.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    // Circle icon with ₹ symbol
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.25f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "₹",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pay Rent",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+
+            // Add Bill (+ Add New Bill) - Red/Coral Pill Button
+            Button(
+                onClick = onAddBillClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("add_new_bill_button"),
+                shape = RoundedCornerShape(26.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    // Circle icon with + symbol
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.25f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Add New Bill",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CollectionGauge(
+    percentage: Float
+) {
+    val displayPercentage = percentage.coerceIn(0f, 100f)
+
+    Box(
+        modifier = Modifier
+            .width(110.dp)
+            .height(80.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 12.dp)
+        ) {
+            val strokeWidth = 12.dp.toPx()
+            val arcWidth = size.width - strokeWidth
+            val arcHeight = (size.height * 2) - strokeWidth
+            val topLeft = Offset(strokeWidth / 2, strokeWidth / 2)
+            val arcSize = Size(arcWidth, arcHeight)
+
+            // Background Track (Soft Gray)
+            drawArc(
+                color = Color(0xFFE2E8F0),
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Colored Arc Gradient (Red -> Green)
+            val sweepAngle = (displayPercentage / 100f) * 180f
+            if (sweepAngle > 0f) {
+                drawArc(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFFDC2626), // Red
+                            Color(0xFFEAB308), // Amber
+                            Color(0xFF16A34A)  // Green
+                        )
+                    ),
+                    startAngle = 180f,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
+
+            // Needle Line
+            val needleAngleRad = Math.toRadians((180 + sweepAngle).toDouble())
+            val centerX = size.width / 2
+            val centerY = size.height - 8.dp.toPx()
+            val needleLength = size.width / 2.3f
+
+            val endX = centerX + needleLength * Math.cos(needleAngleRad).toFloat()
+            val endY = centerY + needleLength * Math.sin(needleAngleRad).toFloat()
+
+            drawLine(
+                color = Color(0xFF1E293B),
+                start = Offset(centerX, centerY),
+                end = Offset(endX, endY),
+                strokeWidth = 3.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            drawCircle(
+                color = Color(0xFF1E293B),
+                radius = 4.dp.toPx(),
+                center = Offset(centerX, centerY)
+            )
+        }
+
+        // Percentage & Collection Label inside Gauge
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(bottom = 2.dp)
+        ) {
+            Text(
+                text = "${displayPercentage.toInt()}%",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFF0F172A)
+            )
+            Text(
+                text = "Collection",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF64748B)
+            )
+        }
+    }
+}
+

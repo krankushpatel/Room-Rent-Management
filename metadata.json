@@ -1,0 +1,6 @@
+{
+  "name": "Room Rent Manager",
+  "description": "Offline-first local room rent and ledger manager for landlord Ankush Kumar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- House outline with key symbol inside -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M54,26 L28,48 L34,48 L34,80 L74,80 L74,48 L80,48 Z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M42,52 L66,52 L66,74 L42,74 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M54,56 C51.8,56 50,57.8 50,60 C50,61.5 50.8,62.8 52,63.5 L52,70 L56,70 L56,67 L54,67 L54,65.5 C55.2,64.8 56,63.5 56,60 C56,57.8 54.2,56 54,56 Z" />
+</vector>
