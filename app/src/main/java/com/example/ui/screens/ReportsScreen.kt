@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
@@ -26,38 +27,74 @@ import com.example.viewmodel.LedgerOverviewState
 @Composable
 fun ReportsScreen(
     overviewState: LedgerOverviewState,
-    recentPayments: List<PaymentLogEntity>
+    recentPayments: List<PaymentLogEntity>,
+    selectedLanguage: String = "EN",
+    onExportClick: () -> Unit = {}
 ) {
+    val isHindi = selectedLanguage == "HI"
+
+    val colors = AppTheme.colors
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate50)
+            .background(colors.background)
             .testTag("reports_screen")
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
             // Header
-            Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = colors.surfaceCard, modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Ledger Reports & Privacy",
-                            color = Slate900,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Local SQLite Storage Verification for Ankush Kumar",
-                            color = Slate600,
-                            fontSize = 12.sp
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isHindi) "लेजर रिपोर्ट और सारांश" else "Ledger Reports & Summary",
+                                color = colors.textPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isHindi) "वित्तीय अवलोकन और भुगतान रिकॉर्ड" else "Financial overview & collection records",
+                                color = colors.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Button(
+                            onClick = onExportClick,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("reports_export_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileDownload,
+                                    contentDescription = "Export",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isHindi) "एक्सपोर्ट" else "Export",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
-                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+                    HorizontalDivider(color = colors.border, thickness = 1.dp)
                 }
             }
 
@@ -70,7 +107,8 @@ fun ReportsScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -82,7 +120,7 @@ fun ReportsScreen(
                                 text = "Monthly Collection Summary",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
-                                color = Slate900
+                                color = colors.textPrimary
                             )
 
                             Row(
@@ -92,16 +130,18 @@ fun ReportsScreen(
                                 ReportMetricBox(
                                     title = "Total Outstanding",
                                     value = "₹${"%,.0f".format(overviewState.totalRentDue)}",
-                                    color = RentDueRed,
-                                    bgColor = RentDueRedBg,
+                                    color = colors.rentDueText,
+                                    bgColor = colors.rentDueBg,
+                                    borderColor = colors.rentDueBorder,
                                     modifier = Modifier.weight(1f)
                                 )
 
                                 ReportMetricBox(
                                     title = "Collected Month",
                                     value = "₹${"%,.0f".format(overviewState.receivedThisMonth)}",
-                                    color = RentPaidGreen,
-                                    bgColor = RentPaidGreenBg,
+                                    color = colors.rentPaidText,
+                                    bgColor = colors.rentPaidBg,
+                                    borderColor = colors.rentPaidBorder,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -113,16 +153,18 @@ fun ReportsScreen(
                                 ReportMetricBox(
                                     title = "Total Occupancy",
                                     value = "${overviewState.activeRentersCount} / ${overviewState.totalRoomsCount} Rooms",
-                                    color = Slate900,
-                                    bgColor = Slate100,
+                                    color = colors.textPrimary,
+                                    bgColor = if (colors.isDark) colors.surfaceVariant else Slate100,
+                                    borderColor = colors.border,
                                     modifier = Modifier.weight(1f)
                                 )
 
                                 ReportMetricBox(
                                     title = "Collection Rate",
                                     value = "${"%.0f".format(overviewState.collectionPercentage)}%",
-                                    color = AccentBlue,
-                                    bgColor = AccentBlueBg,
+                                    color = if (colors.isDark) Color(0xFF60A5FA) else AccentBlue,
+                                    bgColor = if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else AccentBlueBg,
+                                    borderColor = if (colors.isDark) Color(0xFF1D4ED8).copy(alpha = 0.4f) else Color(0xFFBFDBFE),
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -136,7 +178,7 @@ fun ReportsScreen(
                         text = "Recent Payment Activity Log",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = Slate900
+                        color = colors.textPrimary
                     )
                 }
 
@@ -148,14 +190,15 @@ fun ReportsScreen(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("No recent payment logs available.", color = Slate700, fontSize = 13.sp)
+                            Text("No recent payment logs available.", color = colors.textMuted, fontSize = 13.sp)
                         }
                     }
                 } else {
                     items(recentPayments.take(10), key = { it.id }) { payment ->
                         Card(
                             shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -171,18 +214,18 @@ fun ReportsScreen(
                                         text = "${payment.renterName} (${payment.roomNumber})",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
-                                        color = Slate900
+                                        color = colors.textPrimary
                                     )
                                     Text(
                                         text = "Paid via ${payment.paymentMode} on ${payment.paymentDateFormatted}",
                                         fontSize = 11.sp,
-                                        color = Slate700
+                                        color = colors.textMuted
                                     )
                                     if (payment.remarks.isNotBlank()) {
                                         Text(
                                             text = "Note: ${payment.remarks}",
                                             fontSize = 11.sp,
-                                            color = Slate800,
+                                            color = colors.textPrimary,
                                             fontWeight = FontWeight.Medium
                                         )
                                     }
@@ -192,7 +235,7 @@ fun ReportsScreen(
                                     text = "₹${"%,.0f".format(payment.amountPaid)}",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp,
-                                    color = RentPaidGreen
+                                    color = colors.rentPaidText
                                 )
                             }
                         }
@@ -204,17 +247,19 @@ fun ReportsScreen(
 }
 
 @Composable
-private fun ReportMetricBox(title: String, value: String, color: Color, bgColor: Color, modifier: Modifier) {
+private fun ReportMetricBox(title: String, value: String, color: Color, bgColor: Color, borderColor: Color = Color.Transparent, modifier: Modifier) {
+    val colors = AppTheme.colors
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = bgColor
+        color = bgColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(text = title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Slate700)
+            Text(text = title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = colors.textMuted)
             Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = color)
         }
     }

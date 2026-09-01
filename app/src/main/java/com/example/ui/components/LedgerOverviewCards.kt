@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material3.*
@@ -34,6 +35,8 @@ fun LedgerOverviewCards(
     onCollectPaymentClick: () -> Unit,
     onAddBillClick: () -> Unit
 ) {
+    val colors = AppTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -46,7 +49,7 @@ fun LedgerOverviewCards(
                 .fillMaxWidth()
                 .testTag("unified_kpi_card"),
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
         ) {
             Box(
@@ -54,16 +57,35 @@ fun LedgerOverviewCards(
                     .fillMaxWidth()
                     .background(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color(0xFFFFF0F0), // Soft pink/red tint on left
-                                Color(0xFFFFFFFF),
-                                Color(0xFFF0FDF4)  // Soft green tint on right
-                            )
+                            colors = if (colors.isDark) {
+                                listOf(
+                                    Color(0xFF261219), // Dark reddish tone
+                                    colors.surfaceCard,
+                                    Color(0xFF0F291D)  // Dark greenish tone
+                                )
+                            } else {
+                                listOf(
+                                    Color(0xFFFFF0F0), // Soft pink/red tint on left
+                                    Color(0xFFFFFFFF),
+                                    Color(0xFFF0FDF4)  // Soft green tint on right
+                                )
+                            }
                         )
                     )
-                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(20.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                     .padding(horizontal = 14.dp, vertical = 18.dp)
             ) {
+                // Subtle FinTech Background Wallet / Cash Icon
+                Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = if (colors.isDark) colors.rentDueText.copy(alpha = 0.08f) else RentDueRed.copy(alpha = 0.08f),
+                    modifier = Modifier
+                        .size(90.dp)
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-12).dp, y = 12.dp)
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -76,14 +98,14 @@ fun LedgerOverviewCards(
                     ) {
                         Text(
                             text = "Total Rent Due",
-                            color = Color(0xFF1E293B),
+                            color = colors.textPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "₹${"%,.0f".format(state.totalRentDue)}",
-                            color = RentDueRed,
+                            color = if (colors.isDark) colors.rentDueText else RentDueRed,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -107,7 +129,7 @@ fun LedgerOverviewCards(
                     ) {
                         Text(
                             text = "Collected This Month",
-                            color = Color(0xFF1E293B),
+                            color = colors.textPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.End
@@ -115,7 +137,7 @@ fun LedgerOverviewCards(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "₹${"%,.0f".format(state.receivedThisMonth)}",
-                            color = RentPaidGreen,
+                            color = if (colors.isDark) colors.rentPaidText else RentPaidGreen,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                             textAlign = TextAlign.End
@@ -162,7 +184,7 @@ fun LedgerOverviewCards(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Pay Rent",
+                        text = "Collect Rent",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
@@ -218,6 +240,7 @@ fun CollectionGauge(
     percentage: Float
 ) {
     val displayPercentage = percentage.coerceIn(0f, 100f)
+    val colors = AppTheme.colors
 
     Box(
         modifier = Modifier
@@ -238,7 +261,7 @@ fun CollectionGauge(
 
             // Background Track (Soft Gray)
             drawArc(
-                color = Color(0xFFE2E8F0),
+                color = if (colors.isDark) Color(0xFF334155) else Color(0xFFE2E8F0),
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
@@ -276,8 +299,10 @@ fun CollectionGauge(
             val endX = centerX + needleLength * Math.cos(needleAngleRad).toFloat()
             val endY = centerY + needleLength * Math.sin(needleAngleRad).toFloat()
 
+            val needleColor = if (colors.isDark) Color(0xFFF8FAFC) else Color(0xFF1E293B)
+
             drawLine(
-                color = Color(0xFF1E293B),
+                color = needleColor,
                 start = Offset(centerX, centerY),
                 end = Offset(endX, endY),
                 strokeWidth = 3.5.dp.toPx(),
@@ -285,7 +310,7 @@ fun CollectionGauge(
             )
 
             drawCircle(
-                color = Color(0xFF1E293B),
+                color = needleColor,
                 radius = 4.dp.toPx(),
                 center = Offset(centerX, centerY)
             )
@@ -300,13 +325,13 @@ fun CollectionGauge(
                 text = "${displayPercentage.toInt()}%",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Black,
-                color = Color(0xFF0F172A)
+                color = colors.textPrimary
             )
             Text(
                 text = "Collection",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF64748B)
+                color = colors.textMuted
             )
         }
     }

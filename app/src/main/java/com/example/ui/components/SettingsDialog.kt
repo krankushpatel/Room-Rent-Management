@@ -1,10 +1,13 @@
 package com.example.ui.components
 
-import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -18,14 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppTheme
 import com.example.ui.theme.RentPaidGreen
-import com.example.ui.theme.Slate700
-import com.example.ui.theme.Slate900
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,24 +34,30 @@ fun SettingsDialog(
     selectedLanguage: String,
     onLanguageSelect: (String) -> Unit,
     onResetWelcome: () -> Unit,
+    onExportData: () -> Unit = {},
     onClearAllData: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
+    val colors = AppTheme.colors
+    val scrollState = rememberScrollState()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("settings_editor_dialog")
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color.White,
+            shape = RoundedCornerShape(24.dp),
+            color = colors.surfaceCard,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
             tonalElevation = 8.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentHeight()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(scrollState)
                     .padding(20.dp)
             ) {
                 // Header Bar
@@ -63,32 +70,43 @@ fun SettingsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = Color(0xFF0D9488),
-                            modifier = Modifier.size(26.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(colors.accentTeal.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = null,
+                                tint = colors.accentTeal,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
                             text = if (selectedLanguage == "HI") "ऐप सेटिंग्स" else "App Settings",
                             fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            fontWeight = FontWeight.ExtraBold,
+                            color = colors.textPrimary
                         )
                     }
 
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color(0xFF64748B)
+                            tint = colors.textMuted
                         )
                     }
                 }
 
-                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 12.dp))
 
-                // Feature 1: Multi-Language Selector
+                // Section 1: Multi-Language Selector
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -97,130 +115,124 @@ fun SettingsDialog(
                         imageVector = Icons.Default.Language,
                         contentDescription = null,
                         tint = Color(0xFF2563EB),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (selectedLanguage == "HI") "भाषा का चुनाव (Multi-Language Selector)" else "Multi-Language Selector",
+                        text = if (selectedLanguage == "HI") "भाषा (Language)" else "App Language",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
+                        color = colors.textPrimary
                     )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // English Language Item
+                // Compact 2-Box Single Row Language Selector
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // English Box
+                    val isEn = selectedLanguage == "EN"
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onLanguageSelect("EN") }
                             .border(
-                                width = if (selectedLanguage == "EN") 2.dp else 1.dp,
-                                color = if (selectedLanguage == "EN") RentPaidGreen else Color(0xFFCBD5E1),
+                                width = if (isEn) 2.dp else 1.dp,
+                                color = if (isEn) RentPaidGreen else colors.border,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .testTag("settings_lang_en"),
-                        color = if (selectedLanguage == "EN") Color(0xFFECFDF5) else Color(0xFFF8FAFC)
+                        color = if (isEn) {
+                            if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFECFDF5)
+                        } else {
+                            if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC)
+                        }
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("🇬🇧", fontSize = 22.sp)
-                                Column {
-                                    Text(
-                                        text = "English",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = Color(0xFF0F172A)
-                                    )
-                                    Text(
-                                        text = "Standard English Interface",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF64748B)
-                                    )
-                                }
-                            }
-                            if (selectedLanguage == "EN") {
+                            if (isEn) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = RentPaidGreen
+                                    contentDescription = null,
+                                    tint = RentPaidGreen,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
+                            Text(
+                                text = "English",
+                                fontWeight = if (isEn) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = if (isEn) (if (colors.isDark) Color(0xFF34D399) else RentPaidGreen) else colors.textPrimary
+                            )
                         }
                     }
 
-                    // Hindi Language Item
+                    // Hindi Box
+                    val isHi = selectedLanguage == "HI"
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onLanguageSelect("HI") }
                             .border(
-                                width = if (selectedLanguage == "HI") 2.dp else 1.dp,
-                                color = if (selectedLanguage == "HI") RentPaidGreen else Color(0xFFCBD5E1),
+                                width = if (isHi) 2.dp else 1.dp,
+                                color = if (isHi) RentPaidGreen else colors.border,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .testTag("settings_lang_hi"),
-                        color = if (selectedLanguage == "HI") Color(0xFFECFDF5) else Color(0xFFF8FAFC)
+                        color = if (isHi) {
+                            if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFECFDF5)
+                        } else {
+                            if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC)
+                        }
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("🇮🇳", fontSize = 22.sp)
-                                Column {
-                                    Text(
-                                        text = "हिंदी (Hindi)",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = Color(0xFF0F172A)
-                                    )
-                                    Text(
-                                        text = "खाताबुक स्टाइल संपूर्ण हिंदी",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF64748B)
-                                    )
-                                }
-                            }
-                            if (selectedLanguage == "HI") {
+                            if (isHi) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = RentPaidGreen
+                                    contentDescription = null,
+                                    tint = RentPaidGreen,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
+                            Text(
+                                text = "हिंदी (Hindi)",
+                                fontWeight = if (isHi) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = if (isHi) (if (colors.isDark) Color(0xFF34D399) else RentPaidGreen) else colors.textPrimary
+                            )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Section 2: Revisit Welcome Screen
+                // Section 2: Quick Utilities (Welcome Guide & Export Data)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onResetWelcome() }
-                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)),
-                    color = Color(0xFFF1F5F9)
+                        .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
+                    color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -230,19 +242,19 @@ fun SettingsDialog(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            tint = Color(0xFF475569)
+                            tint = colors.textMuted
                         )
                         Column {
                             Text(
                                 text = if (selectedLanguage == "HI") "वेलकम स्क्रीन दोबारा देखें" else "View Welcome Guide Again",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E293B)
+                                color = colors.textPrimary
                             )
                             Text(
                                 text = if (selectedLanguage == "HI") "पहली बार की गाइड स्क्रीन दोबारा खोलें" else "Re-open initial onboarding guide",
                                 fontSize = 11.sp,
-                                color = Color(0xFF64748B)
+                                color = colors.textMuted
                             )
                         }
                     }
@@ -256,14 +268,15 @@ fun SettingsDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            Toast.makeText(
-                                context,
-                                "This feature is under progress",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            onExportData()
                         }
-                        .border(1.dp, Color(0xFF93C5FD), RoundedCornerShape(12.dp)),
-                    color = Color(0xFFEFF6FF)
+                        .border(
+                            1.dp,
+                            if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFF93C5FD),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .testTag("settings_export_data_button"),
+                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -273,19 +286,19 @@ fun SettingsDialog(
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB)
+                            tint = Color(0xFF38BDF8)
                         )
                         Column {
                             Text(
                                 text = if (selectedLanguage == "HI") "डेटा एक्सपोर्ट करें (Export Data)" else "Export Data",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E40AF)
+                                color = if (colors.isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF)
                             )
                             Text(
                                 text = if (selectedLanguage == "HI") "बैकअप / एक्सपोर्ट रूम और किराएदार डेटा" else "Export room & tenant data backup",
                                 fontSize = 11.sp,
-                                color = Color(0xFF3B82F6)
+                                color = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF3B82F6)
                             )
                         }
                     }
@@ -298,14 +311,18 @@ fun SettingsDialog(
                     onClick = onDismiss,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("close_settings_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A))
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0F172A)
+                    )
                 ) {
                     Text(
                         text = if (selectedLanguage == "HI") "संपन्न (Done)" else "Done",
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = if (colors.isDark) Color(0xFF0F172A) else Color.White,
+                        fontSize = 15.sp
                     )
                 }
             }

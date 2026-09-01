@@ -26,6 +26,37 @@ import com.example.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
 
+private fun formatShortMonthYear(raw: String): String {
+    try {
+        val parser = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+        val date = parser.parse(raw)
+        if (date != null) {
+            val outFmt = SimpleDateFormat("MMM-yy", Locale.ENGLISH)
+            return outFmt.format(date)
+        }
+    } catch (_: Exception) {}
+    try {
+        val parser = SimpleDateFormat("MMM yyyy", Locale.ENGLISH)
+        val date = parser.parse(raw)
+        if (date != null) {
+            val outFmt = SimpleDateFormat("MMM-yy", Locale.ENGLISH)
+            return outFmt.format(date)
+        }
+    } catch (_: Exception) {}
+    val parts = raw.trim().split(" ")
+    if (parts.isNotEmpty()) {
+        val m = parts[0].take(3).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ENGLISH) else it.toString() }
+        val y = if (parts.size > 1) {
+            val yr = parts[1]
+            if (yr.length >= 4) yr.takeLast(2) else yr
+        } else {
+            SimpleDateFormat("yy", Locale.ENGLISH).format(Date())
+        }
+        return "$m-$y"
+    }
+    return raw
+}
+
 @Composable
 fun RenterCard(
     renter: RenterEntity,
@@ -34,17 +65,25 @@ fun RenterCard(
     onHistoryClick: (RenterEntity) -> Unit,
     onCardClick: (RenterEntity) -> Unit
 ) {
-    val isDue = renter.currentDueBalance > 0
-    val firstChar = renter.fullName.firstOrNull()?.uppercase() ?: "R"
-
     val renterBills = bills.filter { it.renterId == renter.id }
     val latestBill = renterBills.maxByOrNull { it.createdDate }
+    val pendingAdvance = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
+    val rentDue = if (renterBills.isEmpty()) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+    val totalDue = pendingAdvance + rentDue
+    val isDue = totalDue > 0
+    val firstChar = renter.fullName.firstOrNull()?.uppercase() ?: "R"
+
+    val hasAdvanceDue = pendingAdvance > 0
 
     val subText = when {
-        latestBill != null -> "${latestBill.billMonthYear.uppercase()} RENT + ELEC"
-        renter.totalSecurityAgreed > renter.securityPaid || (renterBills.isEmpty() && renter.currentDueBalance > 0) -> "ADVANCE"
-        else -> "${SimpleDateFormat("MMMM", Locale.ENGLISH).format(Date()).uppercase()} RENT"
+        hasAdvanceDue && rentDue > 0 -> "Adv + Rent Due"
+        hasAdvanceDue -> "Adv Due (₹${pendingAdvance.toInt()})"
+        latestBill != null -> formatShortMonthYear(latestBill.billMonthYear)
+        renterBills.isEmpty() -> "New Renter"
+        else -> "Settled"
     }
+
+    val colors = AppTheme.colors
 
     Card(
         modifier = Modifier
@@ -52,7 +91,8 @@ fun RenterCard(
             .clickable { onCardClick(renter) }
             .testTag("renter_card_${renter.id}"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp)
     ) {
         Row(
@@ -75,8 +115,8 @@ fun RenterCard(
                         .clip(CircleShape)
                         .background(
                             when {
-                                renter.roomNumber.contains("103") -> Color(0xFFD1FAE5) // Light green avatar background for user graphic
-                                else -> Color(0xFF64748B) // Slate blue circle with initial
+                                renter.roomNumber.contains("103") -> if (colors.isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
+                                else -> if (colors.isDark) Color(0xFF334155) else Color(0xFF64748B)
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -96,12 +136,12 @@ fun RenterCard(
                     }
                 }
 
-                Column {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = renter.fullName,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp,
-                        color = Color(0xFF0F172A),
+                        color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -114,13 +154,15 @@ fun RenterCard(
                             text = renter.roomNumber.uppercase(),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF64748B)
+                            color = colors.textMuted,
+                            maxLines = 1
                         )
                         Text(
                             text = "• ${renter.tenantCategory}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = AccentBlue
+                            color = colors.accentTeal,
+                            maxLines = 1
                         )
                     }
                 }
@@ -128,31 +170,47 @@ fun RenterCard(
 
             // Right: Payment Status & Bill Period Subtext
             Column(
-                horizontalAlignment = Alignment.End
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.padding(start = 8.dp)
             ) {
                 if (isDue) {
-                    Text(
-                        text = "Due ₹${"%,.0f".format(renter.currentDueBalance)}",
-                        color = RentDueRed,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.rentDueBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
+                    ) {
+                        Text(
+                            text = "DUE: ₹${"%,.0f".format(totalDue)}",
+                            color = colors.rentDueText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 } else {
-                    Text(
-                        text = "Paid",
-                        color = RentPaidGreen,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.rentPaidBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder)
+                    ) {
+                        Text(
+                            text = "PAID ✓",
+                            color = colors.rentPaidText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
                     text = subText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF64748B)
+                    color = colors.textMuted,
+                    maxLines = 1
                 )
             }
         }

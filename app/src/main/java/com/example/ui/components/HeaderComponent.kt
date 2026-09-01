@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
+import com.example.ui.theme.AppTheme
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -25,22 +27,22 @@ fun HeaderComponent(
     landlordName: String = "Ankush",
     landlordPhotoUrl: String = "avatar_1",
     selectedLanguage: String = "HI",
-    onProfileIconClick: () -> Unit = {}
+    notificationCount: Int = 0,
+    onProfileIconClick: () -> Unit = {},
+    onNotificationClick: () -> Unit = {}
 ) {
     // Localized Date in English
     val dateFormat = SimpleDateFormat("EEEE, d MMMM, yyyy", Locale.ENGLISH)
     val formattedEnglishDate = dateFormat.format(Calendar.getInstance().time)
+
+    val colors = AppTheme.colors
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFE1F5FE),
-                        Color(0xFFE0F2FE),
-                        Color(0xFFFAF7F2)
-                    )
+                    colors = colors.headerGradient
                 )
             )
             .padding(horizontal = 20.dp, vertical = 12.dp)
@@ -56,8 +58,8 @@ fun HeaderComponent(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFFEF08A))
-                    .border(2.dp, Color.White, CircleShape)
+                    .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFFEF08A))
+                    .border(2.dp, if (colors.isDark) Color(0xFF38BDF8) else Color.White, CircleShape)
                     .clickable { onProfileIconClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -72,24 +74,45 @@ fun HeaderComponent(
                 text = "ROOM RENT MANAGER",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFF1E293B),
+                color = colors.headerText,
                 letterSpacing = 0.5.sp
             )
 
-            // Notification Bell
-            IconButton(
-                onClick = { },
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.8f))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.NotificationsNone,
-                    contentDescription = "Notifications",
-                    tint = Color(0xFF1E293B),
-                    modifier = Modifier.size(22.dp)
-                )
+            // Notification Bell with Badge
+            Box(contentAlignment = Alignment.TopEnd) {
+                IconButton(
+                    onClick = onNotificationClick,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (colors.isDark) colors.surfaceVariant else Color.White.copy(alpha = 0.8f))
+                        .testTag("notification_bell_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.NotificationsNone,
+                        contentDescription = "Notifications",
+                        tint = colors.headerText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                if (notificationCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = (-2).dp, y = (2).dp)
+                            .size(18.dp)
+                            .background(Color(0xFFEF4444), CircleShape)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (notificationCount > 9) "9+" else notificationCount.toString(),
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
@@ -105,14 +128,14 @@ fun HeaderComponent(
                 text = greeting,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Black,
-                color = Color(0xFF0F172A)
+                color = colors.headerText
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = formattedEnglishDate,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF475569)
+                color = colors.headerSubtext
             )
         }
     }

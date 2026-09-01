@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.app.DatePickerDialog
 import android.net.Uri
 import android.widget.DatePicker
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -16,14 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,16 +27,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.AppPreferences
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
 import com.example.ui.theme.*
+import com.example.util.FileCompressionUtils
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -70,6 +71,7 @@ private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddRenterDialog(
+    renterToEdit: RenterEntity? = null,
     preSelectedRoomNumber: String? = null,
     existingRooms: List<RoomEntity> = emptyList(),
     existingRenters: List<RenterEntity> = emptyList(),
@@ -77,12 +79,23 @@ fun AddRenterDialog(
     onSaveRenter: (RenterEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val calendar = Calendar.getInstance()
     val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
     val todayFormatted = dateFormat.format(calendar.time)
 
-    val activeOccupiedRoomNumbers = remember(existingRenters) {
-        existingRenters.filter { it.status == "ACTIVE" && it.roomNumber.isNotBlank() }
+    val selectedLang = remember { AppPreferences(context).selectedLanguage.uppercase() }
+    val isHindi = selectedLang.contains("HI")
+
+    fun tr(en: String, hi: String): String {
+        return if (isHindi) "$en / $hi" else en
+    }
+
+    // Current Active Step (1 to 4)
+    var currentStep by remember { mutableIntStateOf(1) }
+
+    val activeOccupiedRoomNumbers = remember(existingRenters, renterToEdit) {
+        existingRenters.filter { it.status == "ACTIVE" && it.roomNumber.isNotBlank() && it.id != renterToEdit?.id }
             .map { it.roomNumber.trim().lowercase() }.toSet()
     }
     val vacantRooms = remember(existingRooms, activeOccupiedRoomNumbers) {
@@ -92,45 +105,71 @@ fun AddRenterDialog(
     }
     var roomDropdownExpanded by remember { mutableStateOf(false) }
 
-    // Group 1: Personal Information
-    var profilePhotoUri by remember { mutableStateOf<String?>(null) }
-    var fullName by remember { mutableStateOf("") }
-    var mobileNumber by remember { mutableStateOf("") }
+    // Step 1: Basic Profile & Contact
+    var profilePhotoUri by remember { mutableStateOf<String?>(renterToEdit?.photoUri) }
+    var fullName by remember { mutableStateOf(renterToEdit?.fullName ?: "") }
+    var mobileNumber by remember { mutableStateOf(renterToEdit?.mobileNumber ?: "") }
+    var emergencyContact by remember { mutableStateOf(renterToEdit?.emergencyContact ?: "") }
 
-    // Group 1.5: Tenant Type & Verification
-    var tenantCategory by remember { mutableStateOf("Family") } // "Family" or "Bachelor"
-    var familyHeadAadhar by remember { mutableStateOf("") }
-    var familyAadharPhotoUri by remember { mutableStateOf<String?>(null) }
+    // Step 2: KYC & Permanent Address
+    var familyHeadAadhar by remember { mutableStateOf(renterToEdit?.familyAadharNumber ?: "") }
+    var familyAadharPhotoUri by remember { mutableStateOf<String?>(renterToEdit?.familyAadharPhotoUri) }
+    var isAadharMasked by remember { mutableStateOf(true) }
+
+    var villageStreet by remember { mutableStateOf(renterToEdit?.villageStreet ?: "") }
+    var postOffice by remember { mutableStateOf(renterToEdit?.postOffice ?: "") }
+    var policeStation by remember { mutableStateOf(renterToEdit?.policeStation ?: "") }
+    var district by remember { mutableStateOf(renterToEdit?.district ?: "") }
+    var stateName by remember { mutableStateOf(renterToEdit?.stateName ?: "") }
+    var pincode by remember { mutableStateOf(renterToEdit?.pincode ?: "") }
+
+    // Step 3: Room & Occupancy Details
+    var roomNumber by remember { mutableStateOf(renterToEdit?.roomNumber ?: preSelectedRoomNumber ?: "") }
+    var tenantCategory by remember { mutableStateOf(renterToEdit?.tenantCategory ?: "Family") } // "Family" or "Bachelor"
+    var totalFamilyMembersStr by remember { mutableStateOf(renterToEdit?.totalFamilyMembers?.toString() ?: "1") }
+
+    val initialRoommates = remember(renterToEdit) {
+        if (renterToEdit != null && renterToEdit.tenantCategory == "Bachelor" && !renterToEdit.roommatesInfo.isNullOrBlank()) {
+            val lines = renterToEdit.roommatesInfo.split("\n")
+            val list = lines.mapNotNull { line ->
+                val namePart = line.substringAfter(": ", "").substringBefore(" | ").trim()
+                val aadharPart = line.substringAfter("Aadhar: ", "").trim()
+                if (namePart.isNotBlank()) {
+                    RoommateState(name = namePart, aadharNumber = aadharPart)
+                } else null
+            }
+            if (list.isNotEmpty()) list else listOf(RoommateState())
+        } else {
+            listOf(RoommateState())
+        }
+    }
 
     val roommates = remember {
-        mutableStateListOf(
-            RoommateState()
-        )
+        mutableStateListOf<RoommateState>().apply {
+            addAll(initialRoommates)
+        }
     }
 
     var pendingAadharTarget by remember { mutableStateOf<String?>(null) }
 
-    // Group 2: Room & Rent Details
-    var roomNumber by remember { mutableStateOf(preSelectedRoomNumber ?: "") }
-    var monthlyRent by remember { mutableStateOf("") }
-    var moveInDate by remember { mutableStateOf(todayFormatted) }
-    var rentCycleType by remember { mutableStateOf("MONTH_1ST") } // "MONTH_1ST" or "MOVE_IN_DATE"
+    // Step 4: Financials & Utilities
+    var monthlyRent by remember { mutableStateOf(renterToEdit?.monthlyRent?.let { if (it > 0) it.toInt().toString() else "" } ?: "") }
+    var moveInDate by remember { mutableStateOf(renterToEdit?.moveInDate ?: todayFormatted) }
+    var rentCycleType by remember { mutableStateOf(renterToEdit?.rentCycleType ?: "MONTH_1ST") }
 
-    // Group 3: Security Deposit Tracking
-    var totalSecurity by remember { mutableStateOf("") }
-    var securityPaid by remember { mutableStateOf("") }
-    var securityDepositDate by remember { mutableStateOf(todayFormatted) }
-    var securityPromiseDate by remember { mutableStateOf("") }
+    var totalSecurity by remember { mutableStateOf(renterToEdit?.totalSecurityAgreed?.let { if (it > 0) it.toInt().toString() else "" } ?: "") }
+    var securityPaid by remember { mutableStateOf(renterToEdit?.securityPaid?.let { if (it > 0) it.toInt().toString() else "" } ?: "") }
+    var securityDepositDate by remember { mutableStateOf(renterToEdit?.securityPaidDate ?: todayFormatted) }
+    var securityPromiseDate by remember { mutableStateOf(renterToEdit?.securityPromiseDate ?: "") }
 
-    // Group 4: Utility & Meter Details
-    var initialMeter by remember { mutableStateOf("") }
-    var meterPhotoUri by remember { mutableStateOf<String?>(null) }
-    var unitRate by remember { mutableStateOf("8.0") }
-    var waterCharge by remember { mutableStateOf("200") }
+    var initialMeter by remember { mutableStateOf(renterToEdit?.initialElectricityMeter?.let { if (it > 0) it.toInt().toString() else "0" } ?: "0") }
+    var meterPhotoUri by remember { mutableStateOf<String?>(renterToEdit?.meterPhotoUri) }
+    var unitRate by remember { mutableStateOf(renterToEdit?.electricityUnitRate?.toString() ?: "8.0") }
+    var waterCharge by remember { mutableStateOf(renterToEdit?.fixedWaterCharge?.let { it.toInt().toString() } ?: "200") }
 
     var errorMessage by remember { mutableStateOf("") }
 
-    // Auto-populate room default values when room is selected or pre-selected
+    // Auto-populate room default values when room is selected
     LaunchedEffect(roomNumber, existingRooms) {
         if (roomNumber.isNotBlank()) {
             val room = existingRooms.find { it.roomNumber.equals(roomNumber.trim(), ignoreCase = true) }
@@ -148,50 +187,79 @@ fun AddRenterDialog(
         }
     }
 
-    // Real-time Auto-calculated Balance Due: (Total Security Deposit) - (Amount Paid First Time)
+    // Auto-calculated Balance Due
     val balanceDue = remember(totalSecurity, securityPaid) {
         val total = totalSecurity.toDoubleOrNull() ?: 0.0
         val paid = securityPaid.toDoubleOrNull() ?: 0.0
         (total - paid).coerceAtLeast(0.0)
     }
 
+    // Cropper & Image Preview States
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var cropTargetType by remember { mutableStateOf<String?>(null) }
+    var fullscreenPreviewUri by remember { mutableStateOf<String?>(null) }
+
     // Photo Launchers
     val profileImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { profilePhotoUri = it.toString() }
+        uri?.let {
+            pendingCropUri = it
+            cropTargetType = "PROFILE"
+        }
     }
 
     val meterImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { meterPhotoUri = it.toString() }
+        uri?.let {
+            pendingCropUri = it
+            cropTargetType = "METER"
+        }
     }
 
-    val aadharImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+    val aadharDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            val target = pendingAadharTarget
-            if (target == "FAMILY") {
-                familyAadharPhotoUri = it.toString()
-            } else if (target != null) {
-                val idx = roommates.indexOfFirst { rm -> rm.id == target }
-                if (idx != -1) {
-                    roommates[idx] = roommates[idx].copy(aadharPhotoUri = it.toString())
+        uri?.let { selUri ->
+            val isPdf = FileCompressionUtils.isPdf(context, selUri.toString())
+            if (isPdf) {
+                coroutineScope.launch {
+                    val result = FileCompressionUtils.processPdfUnder500Kb(context, selUri)
+                    result.onSuccess { (cachedUri, sizeBytes) ->
+                        val sizeKb = sizeBytes / 1024
+                        if (pendingAadharTarget == "FAMILY") {
+                            familyAadharPhotoUri = cachedUri.toString()
+                        } else {
+                            val idx = roommates.indexOfFirst { it.id == pendingAadharTarget }
+                            if (idx != -1) {
+                                roommates[idx] = roommates[idx].copy(aadharPhotoUri = cachedUri.toString())
+                            }
+                        }
+                        Toast.makeText(context, "Aadhaar PDF attached ($sizeKb KB)", Toast.LENGTH_SHORT).show()
+                    }.onFailure { ex ->
+                        errorMessage = ex.message ?: "PDF must be under 500 KB"
+                        Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
+                    }
                 }
+            } else {
+                pendingCropUri = selUri
+                cropTargetType = if (pendingAadharTarget == "FAMILY") "FAMILY_AADHAR" else "ROOMMATE_AADHAR"
             }
         }
     }
 
-    fun showDatePicker(currentValue: String, onDateSelected: (String) -> Unit) {
+    fun showDatePicker(initialDateStr: String, onDateSelected: (String) -> Unit) {
         val cal = Calendar.getInstance()
+        try {
+            val parsed = dateFormat.parse(initialDateStr)
+            if (parsed != null) cal.time = parsed
+        } catch (_: Exception) {}
+
         val dpd = DatePickerDialog(
             context,
             { _: DatePicker, y: Int, m: Int, d: Int ->
-                val c = Calendar.getInstance().apply {
-                    set(y, m, d)
-                }
+                val c = Calendar.getInstance().apply { set(y, m, d) }
                 onDateSelected(dateFormat.format(c.time))
             },
             cal.get(Calendar.YEAR),
@@ -199,6 +267,95 @@ fun AddRenterDialog(
             cal.get(Calendar.DAY_OF_MONTH)
         )
         dpd.show()
+    }
+
+    // Validation per step
+    fun validateStep1(): Boolean {
+        if (fullName.isBlank()) {
+            errorMessage = tr("Full Name is required", "नाम दर्ज करना अनिवार्य है")
+            return false
+        }
+        if (mobileNumber.isBlank() || mobileNumber.length < 10) {
+            errorMessage = tr("A valid 10-digit Mobile Number is required", "10 अंकों का मोबाइल नंबर दर्ज करें")
+            return false
+        }
+        if (emergencyContact.isNotBlank() && emergencyContact.length < 10) {
+            errorMessage = tr("Emergency contact number must be 10 digits", "आपातकालीन नंबर 10 अंकों का होना चाहिए")
+            return false
+        }
+        errorMessage = ""
+        return true
+    }
+
+    fun validateStep2(): Boolean {
+        if (familyHeadAadhar.isBlank() || familyHeadAadhar.length < 12) {
+            errorMessage = tr("12-digit Aadhaar Number is required", "12 अंकों का आधार नंबर दर्ज करें")
+            return false
+        }
+        if (villageStreet.isBlank()) {
+            errorMessage = tr("Village / Street / Area Address is required", "गांव/मोहल्ला का पता दर्ज करें")
+            return false
+        }
+        if (pincode.isNotBlank() && pincode.length != 6) {
+            errorMessage = tr("Pincode must be 6 digits", "पिन कोड 6 अंकों का होना चाहिए")
+            return false
+        }
+        errorMessage = ""
+        return true
+    }
+
+    fun validateStep3(): Boolean {
+        if (roomNumber.isBlank()) {
+            errorMessage = tr("Room Number/Name is required", "कमरा नंबर चुनें या दर्ज करें")
+            return false
+        }
+        val occupiedRenter = existingRenters.find {
+            it.status == "ACTIVE" && it.roomNumber.equals(roomNumber.trim(), ignoreCase = true) && it.id != renterToEdit?.id
+        }
+        if (occupiedRenter != null) {
+            errorMessage = tr(
+                "Room '${roomNumber.trim()}' is already occupied by ${occupiedRenter.fullName}. Please select a vacant room.",
+                "कमरा '${roomNumber.trim()}' पहले से ${occupiedRenter.fullName} के पास है।"
+            )
+            return false
+        }
+        if (tenantCategory == "Bachelor") {
+            for ((idx, rm) in roommates.withIndex()) {
+                if (rm.aadharNumber.isBlank() || rm.aadharNumber.length < 12) {
+                    errorMessage = tr(
+                        "Roommate ${idx + 1} 12-digit Aadhaar Number is required",
+                        "रूममेट ${idx + 1} का 12 अंकों का आधार नंबर दर्ज करें"
+                    )
+                    return false
+                }
+            }
+        }
+        errorMessage = ""
+        return true
+    }
+
+    fun validateStep4(): Boolean {
+        val totalSec = totalSecurity.toDoubleOrNull()
+        if (totalSec == null) {
+            errorMessage = tr("Total Security Deposit is required", "सुरक्षा जमा राशि दर्ज करें")
+            return false
+        }
+        val secPaid = securityPaid.toDoubleOrNull()
+        if (secPaid == null) {
+            errorMessage = tr("Paid Security Amount is required", "जमा की गई राशि दर्ज करें")
+            return false
+        }
+        val rentVal = monthlyRent.toDoubleOrNull()
+        if (rentVal == null || rentVal <= 0) {
+            errorMessage = tr("Valid Monthly Rent Amount is required", "सही मासिक किराया दर्ज करें")
+            return false
+        }
+        if (initialMeter.isBlank() || initialMeter.toDoubleOrNull() == null) {
+            errorMessage = tr("Initial Electricity Meter Reading is required", "शुरुआती मीटर रीडिंग दर्ज करें")
+            return false
+        }
+        errorMessage = ""
+        return true
     }
 
     Dialog(
@@ -238,12 +395,25 @@ fun AddRenterDialog(
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = "Add New Renter",
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column {
+                                Text(
+                                    text = if (renterToEdit != null) tr("Edit Renter Details", "विवरण बदलें") else tr("Add New Renter", "नया किरायेदार"),
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when (currentStep) {
+                                        1 -> tr("Step 1/4: Basic Profile & Contact", "स्टेप 1/4: बेसिक जानकारी")
+                                        2 -> tr("Step 2/4: KYC & Permanent Address", "स्टेप 2/4: पहचान और पता")
+                                        3 -> tr("Step 3/4: Room & Occupancy Details", "स्टेप 3/4: कमरा और रहने वाले")
+                                        else -> tr("Step 4/4: Financials & Utilities", "स्टेप 4/4: किराया, सिक्योरिटी और मीटर")
+                                    },
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
 
                         IconButton(
@@ -259,878 +429,1159 @@ fun AddRenterDialog(
                     }
                 }
 
-                // Scrollable Form Body
+                // Step Content Body
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    if (errorMessage.isNotBlank()) {
+                    // Inline Error Alert Box
+                    if (errorMessage.isNotBlank() && errorMessage != "SAVING") {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = RentDueRedBg,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, RentDueRedBorder),
+                            border = BorderStroke(1.dp, RentDueRedBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage,
-                                color = RentDueRed,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-
-                    // ==========================================
-                    // GROUP 1: PERSONAL INFORMATION
-                    // ==========================================
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Slate50),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate100)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Group 1: Personal Information",
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900,
-                                fontSize = 15.sp
-                            )
-
-                            // Profile Photo Avatar
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(76.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFE2E8F0))
-                                        .border(2.dp, AccentBlue, CircleShape)
-                                        .clickable { profileImageLauncher.launch("image/*") },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (profilePhotoUri != null) {
-                                        AsyncImage(
-                                            model = profilePhotoUri,
-                                            contentDescription = "Profile Photo",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = Color(0xFF64748B),
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    }
-
-                                    // Small Camera Badge Overlay
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(AccentBlue),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CameraAlt,
-                                            contentDescription = "Take Photo",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                Column {
-                                    Text(
-                                        text = "Profile Photo (Optional)",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Slate900
-                                    )
-                                    Text(
-                                        text = if (profilePhotoUri != null) "Photo selected" else "Tap avatar to select from gallery/camera",
-                                        fontSize = 12.sp,
-                                        color = if (profilePhotoUri != null) RentPaidGreen else Slate700
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = "Error",
+                                    tint = RentDueRed
+                                )
+                                Text(
+                                    text = errorMessage,
+                                    color = RentDueRed,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-
-                            // Full Name (Required)
-                            OutlinedTextField(
-                                value = fullName,
-                                onValueChange = { fullName = it },
-                                label = { Text("Full Name *") },
-                                placeholder = { Text("Enter tenant full name") },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("full_name_input"),
-                                shape = RoundedCornerShape(10.dp),
-                                singleLine = true,
-                                colors = appOutlinedTextFieldColors()
-                            )
-
-                            // Mobile Number (Required, 10 digits)
-                            OutlinedTextField(
-                                value = mobileNumber,
-                                onValueChange = { if (it.length <= 10) mobileNumber = it.filter { char -> char.isDigit() } },
-                                label = { Text("Mobile Number (10 Digits) *") },
-                                placeholder = { Text("e.g. 9876543210") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("mobile_input"),
-                                shape = RoundedCornerShape(10.dp),
-                                singleLine = true,
-                                colors = appOutlinedTextFieldColors()
-                            )
                         }
                     }
 
-                    // ==========================================
-                    // GROUP 1.5: TENANT TYPE & VERIFICATION (CONDITIONAL UI)
-                    // ==========================================
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Slate50),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate100)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            // Tenant Category Selection
-                            Text(
-                                text = "Tenant Category *",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Slate800
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                // Family Option
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { tenantCategory = "Family" }
-                                        .border(
-                                            2.dp,
-                                            if (tenantCategory == "Family") AccentBlue else Color(0xFFCBD5E1),
-                                            RoundedCornerShape(10.dp)
-                                        ),
-                                    color = if (tenantCategory == "Family") AccentBlue.copy(alpha = 0.08f) else Color.White
+                    when (currentStep) {
+                        // ==========================================
+                        // STEP 1: BASIC PROFILE & CONTACT
+                        // ==========================================
+                        1 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        RadioButton(
-                                            selected = tenantCategory == "Family",
-                                            onClick = { tenantCategory = "Family" },
-                                            colors = RadioButtonDefaults.colors(selectedColor = AccentBlue)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Family",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = if (tenantCategory == "Family") AccentBlue else Slate900
-                                        )
-                                    }
-                                }
-
-                                // Bachelor Option
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { tenantCategory = "Bachelor" }
-                                        .border(
-                                            2.dp,
-                                            if (tenantCategory == "Bachelor") AccentBlue else Color(0xFFCBD5E1),
-                                            RoundedCornerShape(10.dp)
-                                        ),
-                                    color = if (tenantCategory == "Bachelor") AccentBlue.copy(alpha = 0.08f) else Color.White
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        RadioButton(
-                                            selected = tenantCategory == "Bachelor",
-                                            onClick = { tenantCategory = "Bachelor" },
-                                            colors = RadioButtonDefaults.colors(selectedColor = AccentBlue)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Bachelor",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = if (tenantCategory == "Bachelor") AccentBlue else Slate900
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Conditional UI based on Tenant Category
-                            if (tenantCategory == "Family") {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    // Family Head Aadhar Number (Required, 12 digits)
-                                    OutlinedTextField(
-                                        value = familyHeadAadhar,
-                                        onValueChange = {
-                                            if (it.length <= 12) familyHeadAadhar = it.filter { c -> c.isDigit() }
-                                        },
-                                        label = { Text("Family Head Aadhar Number *") },
-                                        placeholder = { Text("12 digit Aadhar Number") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("family_head_aadhar_input"),
-                                        shape = RoundedCornerShape(10.dp),
-                                        singleLine = true,
-                                        colors = appOutlinedTextFieldColors()
-                                    )
-
-                                    // Upload Aadhar Card Photo
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                pendingAadharTarget = "FAMILY"
-                                                aadharImageLauncher.launch("image/*")
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.PhotoCamera,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (familyAadharPhotoUri != null) "Change Aadhar Photo" else "Upload Aadhar Card Photo (Optional)",
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
+                                        Text(
+                                            text = tr("Step 1 of 4: Basic Profile & Contact Information", "स्टेप 1/4: बेसिक जानकारी"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 15.sp
+                                        )
 
-                                        if (familyAadharPhotoUri != null) {
+                                        // Profile Photo Avatar
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                    .size(76.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFE2E8F0))
+                                                    .border(2.dp, AccentBlue, CircleShape)
+                                                    .clickable { profileImageLauncher.launch("image/*") },
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                AsyncImage(
-                                                    model = familyAadharPhotoUri,
-                                                    contentDescription = "Family Aadhar Photo",
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = ContentScale.Crop
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = "Uploaded",
-                                                    tint = Color.White,
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .background(RentPaidGreen, CircleShape)
-                                                        .size(14.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Bachelor Roommates List
-                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    roommates.forEachIndexed { index, roommate ->
-                                        if (index > 0) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(vertical = 4.dp),
-                                                color = Color(0xFFCBD5E1)
-                                            )
-                                        }
-
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Roommate ${index + 1}",
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = AccentBlue,
-                                                    fontSize = 14.sp
-                                                )
-                                                if (index >= 1) {
-                                                    TextButton(
-                                                        onClick = { roommates.removeAt(index) },
-                                                        contentPadding = PaddingValues(0.dp)
-                                                    ) {
-                                                        Text("Remove", color = RentDueRed, fontSize = 12.sp)
-                                                    }
+                                                if (profilePhotoUri != null) {
+                                                    AsyncImage(
+                                                        model = profilePhotoUri,
+                                                        contentDescription = "Profile Photo",
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Person,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF64748B),
+                                                        modifier = Modifier.size(36.dp)
+                                                    )
                                                 }
-                                            }
 
-                                            // Roommate Name
-                                            OutlinedTextField(
-                                                value = roommate.name,
-                                                onValueChange = { newName ->
-                                                    roommates[index] = roommate.copy(name = newName)
-                                                },
-                                                label = { Text("Roommate ${index + 1} Name") },
-                                                placeholder = { Text("Enter name") },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(10.dp),
-                                                singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
-                                            )
-
-                                            // Roommate Aadhar Number
-                                            OutlinedTextField(
-                                                value = roommate.aadharNumber,
-                                                onValueChange = { newAadhar ->
-                                                    if (newAadhar.length <= 12) {
-                                                        roommates[index] = roommate.copy(
-                                                            aadharNumber = newAadhar.filter { c -> c.isDigit() }
-                                                        )
-                                                    }
-                                                },
-                                                label = { Text("Roommate ${index + 1} Aadhar Number *") },
-                                                placeholder = { Text("12 digit Aadhar Number") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(10.dp),
-                                                singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
-                                            )
-
-                                            // Roommate Aadhar Photo
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        pendingAadharTarget = roommate.id
-                                                        aadharImageLauncher.launch("image/*")
-                                                    },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(AccentBlue),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Default.PhotoCamera,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
+                                                        imageVector = Icons.Default.CameraAlt,
+                                                        contentDescription = "Take Photo",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(13.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = if (roommate.aadharPhotoUri != null) "Change Photo" else "Roommate ${index + 1} Aadhar Photo (Optional)",
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 13.sp
-                                                    )
-                                                }
-
-                                                if (roommate.aadharPhotoUri != null) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(48.dp)
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
-                                                    ) {
-                                                        AsyncImage(
-                                                            model = roommate.aadharPhotoUri,
-                                                            contentDescription = "Roommate Aadhar Photo",
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentScale = ContentScale.Crop
-                                                        )
-                                                        Icon(
-                                                            imageVector = Icons.Default.Check,
-                                                            contentDescription = "Uploaded",
-                                                            tint = Color.White,
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .background(RentPaidGreen, CircleShape)
-                                                                .size(14.dp)
-                                                        )
-                                                    }
                                                 }
                                             }
+
+                                            Column {
+                                                Text(
+                                                    text = tr("Profile Photo (Optional)", "प्रोफाइल फोटो (वैकल्पिक)"),
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Slate900
+                                                )
+                                                Text(
+                                                    text = if (profilePhotoUri != null) tr("Photo selected", "फोटो चुनी गई") else tr("Tap avatar to select photo", "फोटो चुनने के लिए अवतार पर टैप करें"),
+                                                    fontSize = 12.sp,
+                                                    color = if (profilePhotoUri != null) RentPaidGreen else Slate700
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    // Add Another Roommate Button
-                                    OutlinedButton(
-                                        onClick = {
-                                            roommates.add(RoommateState())
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("+ Add Another Roommate", fontWeight = FontWeight.Bold, color = AccentBlue)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // ==========================================
-                    // GROUP 2: ROOM & RENT DETAILS
-                    // ==========================================
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Slate50),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate100)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Group 2: Room & Rent Details",
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900,
-                                fontSize = 15.sp
-                            )
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                // Room Number/Name (Required) with Vacant Rooms Dropdown
-                                Box(modifier = Modifier.weight(1f)) {
-                                    ExposedDropdownMenuBox(
-                                        expanded = roomDropdownExpanded && vacantRooms.isNotEmpty(),
-                                        onExpandedChange = { roomDropdownExpanded = !roomDropdownExpanded }
-                                    ) {
+                                        // Full Name (Required)
                                         OutlinedTextField(
-                                            value = roomNumber,
-                                            onValueChange = {
-                                                roomNumber = it
-                                                roomDropdownExpanded = true
-                                            },
-                                            label = { Text("Room No / Name *") },
-                                            placeholder = { Text("Room 101") },
-                                            trailingIcon = {
-                                                if (vacantRooms.isNotEmpty()) {
-                                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = roomDropdownExpanded)
-                                                }
-                                            },
+                                            value = fullName,
+                                            onValueChange = { fullName = it },
+                                            label = { Text(tr("Full Name *", "पूरा नाम *")) },
+                                            placeholder = { Text(tr("Enter tenant full name", "किरायेदार का पूरा नाम दर्ज करें")) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .menuAnchor()
-                                                .testTag("room_no_input"),
+                                                .testTag("full_name_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
                                             colors = appOutlinedTextFieldColors()
                                         )
 
-                                        if (vacantRooms.isNotEmpty()) {
-                                            ExposedDropdownMenu(
-                                                expanded = roomDropdownExpanded,
-                                                onDismissRequest = { roomDropdownExpanded = false }
-                                            ) {
-                                                Text(
-                                                    "Select Vacant Room:",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    color = Slate600,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
-                                                vacantRooms.forEach { room ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("${room.roomNumber} (${room.floor}) - Vacant") },
-                                                        onClick = {
-                                                            roomNumber = room.roomNumber
-                                                            if (monthlyRent.isBlank()) monthlyRent = room.defaultMonthlyRent.toInt().toString()
-                                                            if (waterCharge.isBlank()) waterCharge = room.defaultWaterBill.toInt().toString()
-                                                            if (unitRate.isBlank()) unitRate = room.electricityUnitRate.toString()
-                                                            roomDropdownExpanded = false
+                                        // Mobile Number (Required, 10 digits)
+                                        OutlinedTextField(
+                                            value = mobileNumber,
+                                            onValueChange = { if (it.length <= 10) mobileNumber = it.filter { char -> char.isDigit() } },
+                                            label = { Text(tr("Mobile Number (10 Digits) *", "मोबाइल नंबर (10 अंक) *")) },
+                                            placeholder = { Text(tr("e.g. 9876543210", "उदा. 9876543210")) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("mobile_number_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        // Emergency Contact Number (Optional)
+                                        OutlinedTextField(
+                                            value = emergencyContact,
+                                            onValueChange = { if (it.length <= 10) emergencyContact = it.filter { c -> c.isDigit() } },
+                                            label = { Text(tr("Emergency Contact Number (Optional)", "आपातकालीन नंबर (वैकल्पिक)")) },
+                                            placeholder = { Text(tr("e.g. Family/Relative contact number", "उदा. परिवार या रिश्तेदार का नंबर")) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("emergency_contact_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ==========================================
+                        // STEP 2: KYC & PERMANENT ADDRESS
+                        // ==========================================
+                        2 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Step 2 of 4: KYC & Verification", "स्टेप 2/4: पहचान कार्ड (KYC)"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 15.sp
+                                        )
+
+                                        // Aadhaar Number with Toggleable Masking (Safe length-preserving mapping)
+                                        val aadharVisualTransformation = remember(isAadharMasked) {
+                                            if (isAadharMasked) {
+                                                VisualTransformation { text ->
+                                                    val raw = text.text
+                                                    val masked = StringBuilder()
+                                                    for (i in raw.indices) {
+                                                        if (i < 8) {
+                                                            masked.append('•')
+                                                        } else {
+                                                            masked.append(raw[i])
                                                         }
+                                                    }
+                                                    TransformedText(AnnotatedString(masked.toString()), OffsetMapping.Identity)
+                                                }
+                                            } else {
+                                                VisualTransformation.None
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = familyHeadAadhar,
+                                            onValueChange = {
+                                                if (it.length <= 12) familyHeadAadhar = it.filter { c -> c.isDigit() }
+                                            },
+                                            label = { Text(tr("Aadhaar Number (12 Digits) *", "आधार नंबर (12 अंक) *")) },
+                                            placeholder = { Text(tr("Enter 12 digit Aadhaar number", "12 अंकों का आधार नंबर दर्ज करें")) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            visualTransformation = aadharVisualTransformation,
+                                            trailingIcon = {
+                                                IconButton(onClick = { isAadharMasked = !isAadharMasked }) {
+                                                    Icon(
+                                                        imageVector = if (isAadharMasked) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = if (isAadharMasked) "Show Aadhaar" else "Hide Aadhaar",
+                                                        tint = AccentBlue
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("family_head_aadhar_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    pendingAadharTarget = "FAMILY"
+                                                    aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (familyAadharPhotoUri != null && FileCompressionUtils.isPdf(context, familyAadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (familyAadharPhotoUri != null) {
+                                                        if (FileCompressionUtils.isPdf(context, familyAadharPhotoUri)) tr("Change Aadhaar PDF", "आधार PDF बदलें") else tr("Change Aadhaar Photo", "आधार फोटो बदलें")
+                                                    } else {
+                                                        tr("Upload Aadhaar (JPG/PNG/PDF)", "आधार अपलोड (JPG/PNG/PDF)")
+                                                    },
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+
+                                            if (familyAadharPhotoUri != null) {
+                                                val isPdfDoc = FileCompressionUtils.isPdf(context, familyAadharPhotoUri)
+                                                if (isPdfDoc) {
+                                                    Surface(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable { fullscreenPreviewUri = familyAadharPhotoUri },
+                                                        color = Color(0xFFFEF2F2),
+                                                        border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.PictureAsPdf,
+                                                                contentDescription = "PDF Document",
+                                                                tint = Color(0xFFDC2626),
+                                                                modifier = Modifier.size(20.dp)
+                                                            )
+                                                            Text(
+                                                                text = "PDF <500KB",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFF991B1B)
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(Color(0xFFF1F5F9))
+                                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                            .clickable { fullscreenPreviewUri = familyAadharPhotoUri }
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = familyAadharPhotoUri,
+                                                            contentDescription = "Aadhaar Photo",
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Fit
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Permanent Address", "स्थाई पता"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 15.sp
+                                        )
+
+                                        // Village / Street / Ward
+                                        OutlinedTextField(
+                                            value = villageStreet,
+                                            onValueChange = { villageStreet = it },
+                                            label = { Text(tr("Village / Street / Mohalla *", "गांव / मोहल्ला / गली *")) },
+                                            placeholder = { Text(tr("e.g. Ward No. 4, Main Road", "उदा. वार्ड सं. 4, मुख्य मार्ग")) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("village_street_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        // Post Office & Police Station
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = postOffice,
+                                                onValueChange = { postOffice = it },
+                                                label = { Text(tr("Post Office (PO) *", "पोस्ट ऑफिस (PO) *")) },
+                                                placeholder = { Text(tr("e.g. Sadar PO", "उदा. सदर")) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("po_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+
+                                            OutlinedTextField(
+                                                value = policeStation,
+                                                onValueChange = { policeStation = it },
+                                                label = { Text(tr("Police Station (PS) *", "थाना (PS) *")) },
+                                                placeholder = { Text(tr("e.g. Kotwali PS", "उदा. कोतवाली")) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("ps_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                        }
+
+                                        // District & State
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = district,
+                                                onValueChange = { district = it },
+                                                label = { Text(tr("District *", "जिला *")) },
+                                                placeholder = { Text(tr("e.g. Patna", "उदा. पटना")) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("district_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+
+                                            OutlinedTextField(
+                                                value = stateName,
+                                                onValueChange = { stateName = it },
+                                                label = { Text(tr("State *", "राज्य *")) },
+                                                placeholder = { Text(tr("e.g. Bihar", "उदा. बिहार")) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("state_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                        }
+
+                                        // Pincode
+                                        OutlinedTextField(
+                                            value = pincode,
+                                            onValueChange = { if (it.length <= 6) pincode = it.filter { c -> c.isDigit() } },
+                                            label = { Text(tr("Pincode *", "पिन कोड *")) },
+                                            placeholder = { Text(tr("e.g. 800001", "उदा. 800001")) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("pincode_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ==========================================
+                        // STEP 3: ROOM & OCCUPANCY DETAILS
+                        // ==========================================
+                        3 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Step 3 of 4: Room & Occupancy Details", "स्टेप 3/4: कमरा और रहने वाले"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 15.sp
+                                        )
+
+                                        // Room Dropdown
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            ExposedDropdownMenuBox(
+                                                expanded = roomDropdownExpanded && vacantRooms.isNotEmpty(),
+                                                onExpandedChange = { roomDropdownExpanded = !roomDropdownExpanded }
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = roomNumber,
+                                                    onValueChange = {
+                                                        roomNumber = it
+                                                        roomDropdownExpanded = true
+                                                    },
+                                                    label = { Text(tr("Room No *", "कमरा नंबर *")) },
+                                                    placeholder = { Text(tr("Select or type room e.g. 101", "कमरा चुनें या टाइप करें")) },
+                                                    trailingIcon = {
+                                                        if (vacantRooms.isNotEmpty()) {
+                                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = roomDropdownExpanded)
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .menuAnchor()
+                                                        .testTag("room_no_input"),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    singleLine = true,
+                                                    colors = appOutlinedTextFieldColors()
+                                                )
+
+                                                if (vacantRooms.isNotEmpty()) {
+                                                    ExposedDropdownMenu(
+                                                        expanded = roomDropdownExpanded,
+                                                        onDismissRequest = { roomDropdownExpanded = false }
+                                                    ) {
+                                                        Text(
+                                                            tr("Select Vacant Room:", "खाली कमरा चुनें:"),
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.sp,
+                                                            color = Slate600,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                        )
+                                                        vacantRooms.forEach { room ->
+                                                            DropdownMenuItem(
+                                                                text = { Text("${room.roomNumber} (${room.floor}) - ${tr("Vacant", "खाली")}") },
+                                                                onClick = {
+                                                                    roomNumber = room.roomNumber
+                                                                    if (monthlyRent.isBlank()) monthlyRent = room.defaultMonthlyRent.toInt().toString()
+                                                                    if (waterCharge.isBlank()) waterCharge = room.defaultWaterBill.toInt().toString()
+                                                                    if (unitRate.isBlank()) unitRate = room.electricityUnitRate.toString()
+                                                                    roomDropdownExpanded = false
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Category Radio Buttons
+                                        Text(
+                                            text = tr("Tenant Category *", "किरायेदार का प्रकार *"),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            // Family Option
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { tenantCategory = "Family" }
+                                                    .border(
+                                                        2.dp,
+                                                        if (tenantCategory == "Family") AccentBlue else Color(0xFFCBD5E1),
+                                                        RoundedCornerShape(10.dp)
+                                                    ),
+                                                color = if (tenantCategory == "Family") AccentBlue.copy(alpha = 0.08f) else Color.White
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    RadioButton(
+                                                        selected = tenantCategory == "Family",
+                                                        onClick = { tenantCategory = "Family" },
+                                                        colors = RadioButtonDefaults.colors(selectedColor = AccentBlue)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = tr("Family", "परिवार"),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = if (tenantCategory == "Family") AccentBlue else Slate900
+                                                    )
+                                                }
+                                            }
+
+                                            // Bachelor Option
+                                            Surface(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { tenantCategory = "Bachelor" }
+                                                    .border(
+                                                        2.dp,
+                                                        if (tenantCategory == "Bachelor") AccentBlue else Color(0xFFCBD5E1),
+                                                        RoundedCornerShape(10.dp)
+                                                    ),
+                                                color = if (tenantCategory == "Bachelor") AccentBlue.copy(alpha = 0.08f) else Color.White
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    RadioButton(
+                                                        selected = tenantCategory == "Bachelor",
+                                                        onClick = { tenantCategory = "Bachelor" },
+                                                        colors = RadioButtonDefaults.colors(selectedColor = AccentBlue)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = tr("Bachelor", "बैचलर"),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = if (tenantCategory == "Bachelor") AccentBlue else Slate900
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (tenantCategory == "Family") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Surface(
+                                                    color = Color(0xFFF1F5F9),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = tr(
+                                                            "Note: Primary tenant's KYC details recorded in Step 2.",
+                                                            "नोट: मुख्य किरायेदार की KYC जानकारी स्टेप 2 में भर दी गई है।"
+                                                        ),
+                                                        fontSize = 12.sp,
+                                                        color = Slate700,
+                                                        modifier = Modifier.padding(10.dp)
+                                                    )
+                                                }
+
+                                                OutlinedTextField(
+                                                    value = totalFamilyMembersStr,
+                                                    onValueChange = { totalFamilyMembersStr = it.filter { c -> c.isDigit() } },
+                                                    label = { Text(tr("Total Family Members", "कुल सदस्य")) },
+                                                    placeholder = { Text("e.g. 4") },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("family_members_count_input"),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    singleLine = true,
+                                                    colors = appOutlinedTextFieldColors()
+                                                )
+                                            }
+                                        } else {
+                                            // Bachelor Roommates List
+                                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                roommates.forEachIndexed { index, roommate ->
+                                                    if (index > 0) {
+                                                        HorizontalDivider(color = Color(0xFFCBD5E1))
+                                                    }
+
+                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = tr("Roommate ${index + 1}", "रूममेट ${index + 1}"),
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = AccentBlue,
+                                                                fontSize = 14.sp
+                                                            )
+                                                            if (index >= 1) {
+                                                                TextButton(
+                                                                    onClick = { roommates.removeAt(index) },
+                                                                    contentPadding = PaddingValues(0.dp)
+                                                                ) {
+                                                                    Text(tr("Remove", "हटाएं"), color = RentDueRed, fontSize = 12.sp)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        OutlinedTextField(
+                                                            value = roommate.name,
+                                                            onValueChange = { newName ->
+                                                                roommates[index] = roommate.copy(name = newName)
+                                                            },
+                                                            label = { Text(tr("Roommate ${index + 1} Name", "रूममेट ${index + 1} का नाम")) },
+                                                            placeholder = { Text(tr("Enter name", "नाम दर्ज करें")) },
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            singleLine = true,
+                                                            colors = appOutlinedTextFieldColors()
+                                                        )
+
+                                                        OutlinedTextField(
+                                                            value = roommate.aadharNumber,
+                                                            onValueChange = { newAadhar ->
+                                                                if (newAadhar.length <= 12) {
+                                                                    roommates[index] = roommate.copy(
+                                                                        aadharNumber = newAadhar.filter { c -> c.isDigit() }
+                                                                    )
+                                                                }
+                                                            },
+                                                            label = { Text(tr("Roommate ${index + 1} Aadhaar Number *", "रूममेट ${index + 1} आधार नंबर *")) },
+                                                            placeholder = { Text(tr("12 digit Aadhaar Number", "12 अंकों का आधार नंबर")) },
+                                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            singleLine = true,
+                                                            colors = appOutlinedTextFieldColors()
+                                                        )
+
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    pendingAadharTarget = roommate.id
+                                                                    aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                                                },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (roommate.aadharPhotoUri != null && FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(6.dp))
+                                                                Text(
+                                                                    text = if (roommate.aadharPhotoUri != null) {
+                                                                        if (FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) tr("Change PDF", "PDF बदलें") else tr("Change Photo", "फोटो बदलें")
+                                                                    } else {
+                                                                        tr("Upload Aadhaar (JPG/PNG/PDF)", "आधार अपलोड (JPG/PNG/PDF)")
+                                                                    },
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    fontSize = 12.sp
+                                                                )
+                                                            }
+
+                                                            if (roommate.aadharPhotoUri != null) {
+                                                                val isPdfDoc = FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)
+                                                                if (isPdfDoc) {
+                                                                    Surface(
+                                                                        modifier = Modifier
+                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                            .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri },
+                                                                        color = Color(0xFFFEF2F2),
+                                                                        border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                        shape = RoundedCornerShape(8.dp)
+                                                                    ) {
+                                                                        Row(
+                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                        ) {
+                                                                            Icon(
+                                                                                imageVector = Icons.Default.PictureAsPdf,
+                                                                                contentDescription = "PDF Document",
+                                                                                tint = Color(0xFFDC2626),
+                                                                                modifier = Modifier.size(18.dp)
+                                                                            )
+                                                                            Text(
+                                                                                text = "PDF <500KB",
+                                                                                fontSize = 10.sp,
+                                                                                fontWeight = FontWeight.Bold,
+                                                                                color = Color(0xFF991B1B)
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(44.dp)
+                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                                            .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri }
+                                                                    ) {
+                                                                        AsyncImage(
+                                                                            model = roommate.aadharPhotoUri,
+                                                                            contentDescription = "Aadhaar Photo",
+                                                                            modifier = Modifier.fillMaxSize(),
+                                                                            contentScale = ContentScale.Crop
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                OutlinedButton(
+                                                    onClick = { roommates.add(RoommateState()) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, AccentBlue)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Add,
+                                                        contentDescription = null,
+                                                        tint = AccentBlue,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = tr("+ Add Another Roommate", "+ दूसरा रूममेट जोड़ें"),
+                                                        color = AccentBlue,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp
                                                     )
                                                 }
                                             }
                                         }
                                     }
                                 }
-
-                                // Monthly Rent Amount (Required)
-                                OutlinedTextField(
-                                    value = monthlyRent,
-                                    onValueChange = { monthlyRent = it.filter { c -> c.isDigit() || c == '.' } },
-                                    label = { Text("Monthly Rent (₹) *") },
-                                    placeholder = { Text("5000") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("monthly_rent_input"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    singleLine = true,
-                                    colors = appOutlinedTextFieldColors()
-                                )
-                            }
-
-                            // Rent Start Date (Move-in Date) (Required)
-                            OutlinedTextField(
-                                value = moveInDate,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Rent Start Date (Move-in Date) *") },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.CalendarToday,
-                                        contentDescription = "Pick Rent Start Date",
-                                        tint = AccentBlue,
-                                        modifier = Modifier.clickable {
-                                            showDatePicker(moveInDate) { moveInDate = it }
-                                        }
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showDatePicker(moveInDate) { moveInDate = it } },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = appOutlinedTextFieldColors()
-                            )
-
-                            // Rent Cycle Type (Dropdown / Radio Button)
-                            Column {
-                                Text(
-                                    text = "Rent Cycle Type *",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate800
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White)
-                                        .clickable { rentCycleType = "MONTH_1ST" }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    RadioButton(
-                                        selected = rentCycleType == "MONTH_1ST",
-                                        onClick = { rentCycleType = "MONTH_1ST" },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = Color.Black,
-                                            unselectedColor = Color.Gray
-                                        )
-                                    )
-                                    Text("Option A: 1st of every month", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White)
-                                        .clickable { rentCycleType = "MOVE_IN_DATE" }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    RadioButton(
-                                        selected = rentCycleType == "MOVE_IN_DATE",
-                                        onClick = { rentCycleType = "MOVE_IN_DATE" },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = Color.Black,
-                                            unselectedColor = Color.Gray
-                                        )
-                                    )
-                                    Text("Option B: Custom Anniversary Date (Move-in date)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                }
                             }
                         }
-                    }
 
-                    // ==========================================
-                    // GROUP 3: SECURITY DEPOSIT TRACKING
-                    // ==========================================
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Slate50),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate100)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Group 3: Security Deposit Tracking",
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900,
-                                fontSize = 15.sp
-                            )
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                // Total Security Deposit (₹) (Required)
-                                OutlinedTextField(
-                                    value = totalSecurity,
-                                    onValueChange = { totalSecurity = it.filter { c -> c.isDigit() || c == '.' } },
-                                    label = { Text("Total Security (₹) *") },
-                                    placeholder = { Text("10000") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("total_security_input"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    singleLine = true,
-                                    colors = appOutlinedTextFieldColors()
-                                )
-
-                                // Amount Paid First Time (₹) (Required)
-                                OutlinedTextField(
-                                    value = securityPaid,
-                                    onValueChange = { securityPaid = it.filter { c -> c.isDigit() || c == '.' } },
-                                    label = { Text("Paid First Time (₹) *") },
-                                    placeholder = { Text("5000") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("security_paid_input"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    singleLine = true,
-                                    colors = appOutlinedTextFieldColors()
-                                )
-                            }
-
-                            // Deposit Received Date
-                            OutlinedTextField(
-                                value = securityDepositDate,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Deposit Received Date") },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.CalendarToday,
-                                        contentDescription = "Pick Deposit Date",
-                                        tint = AccentBlue,
-                                        modifier = Modifier.clickable {
-                                            showDatePicker(securityDepositDate) { securityDepositDate = it }
-                                        }
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showDatePicker(securityDepositDate) { securityDepositDate = it } },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = appOutlinedTextFieldColors()
-                            )
-
-                            // Balance Due (₹): Read-only text field auto-calculated in real-time
-                            OutlinedTextField(
-                                value = "₹${"%,.0f".format(balanceDue)}",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Balance Due (₹) - Auto Calculated") },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = if (balanceDue > 0) RentDueRedBg else RentPaidGreenBg,
-                                    unfocusedContainerColor = if (balanceDue > 0) RentDueRedBg else RentPaidGreenBg,
-                                    focusedTextColor = if (balanceDue > 0) RentDueRed else RentPaidGreen,
-                                    unfocusedTextColor = if (balanceDue > 0) RentDueRed else RentPaidGreen
-                                ),
-                                singleLine = true
-                            )
-
-                            // Payment Promise Date (Optional, if Balance Due > 0)
-                            if (balanceDue > 0) {
-                                OutlinedTextField(
-                                    value = securityPromiseDate,
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    label = { Text("Payment Promise Date (Optional)") },
-                                    placeholder = { Text("When tenant promised to pay balance") },
-                                    trailingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.CalendarToday,
-                                            contentDescription = "Pick Promise Date",
-                                            tint = RentDueRed,
-                                            modifier = Modifier.clickable {
-                                                showDatePicker(securityPromiseDate.ifBlank { todayFormatted }) {
-                                                    securityPromiseDate = it
-                                                }
-                                            }
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            showDatePicker(securityPromiseDate.ifBlank { todayFormatted }) {
-                                                securityPromiseDate = it
-                                            }
-                                        },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = appOutlinedTextFieldColors()
-                                )
-                            }
-                        }
-                    }
-
-                    // ==========================================
-                    // GROUP 4: UTILITY & METER DETAILS (OPTIONAL)
-                    // ==========================================
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Slate50),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Slate100)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Group 4: Utility & Meter Details (Optional)",
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900,
-                                fontSize = 15.sp
-                            )
-
-                            // Initial Electricity Meter Reading
-                            OutlinedTextField(
-                                value = initialMeter,
-                                onValueChange = { initialMeter = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("Initial Electricity Meter Reading") },
-                                placeholder = { Text("e.g. 1024.5") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                singleLine = true,
-                                colors = appOutlinedTextFieldColors()
-                            )
-
-                            // Meter Photo Proof Button & Thumbnail Display
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                OutlinedButton(
-                                    onClick = { meterImageLauncher.launch("image/*") },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                        // ==========================================
+                        // STEP 4: FINANCIALS & UTILITIES
+                        // ==========================================
+                        4 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                // Security Deposit Card
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PhotoCamera,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (meterPhotoUri != null) "Change Meter Photo" else "Capture Meter Photo",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-
-                                if (meterPhotoUri != null) {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        AsyncImage(
-                                            model = meterPhotoUri,
-                                            contentDescription = "Meter Photo Thumbnail",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
+                                        Text(
+                                            text = tr("Step 4 of 4: Security Deposit Details", "स्टेप 4/4: सुरक्षा जमा राशि (Security Deposit)"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 15.sp
                                         )
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Uploaded",
-                                            tint = Color.White,
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            OutlinedTextField(
+                                                value = totalSecurity,
+                                                onValueChange = { totalSecurity = it.filter { c -> c.isDigit() || c == '.' } },
+                                                label = { Text(tr("Total Security (₹) *", "कुल सिक्योरिटी (₹) *")) },
+                                                placeholder = { Text("5000") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("total_security_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+
+                                            OutlinedTextField(
+                                                value = securityPaid,
+                                                onValueChange = { securityPaid = it.filter { c -> c.isDigit() || c == '.' } },
+                                                label = { Text(tr("Paid Amount (₹) *", "जमा की गई राशि (₹) *")) },
+                                                placeholder = { Text("3000") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("security_paid_input"),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                        }
+
+                                        // Auto-calculated Balance Due Card
+                                        Surface(
+                                            color = if (balanceDue > 0) RentDueRedBg else RentPaidGreenBg,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, if (balanceDue > 0) RentDueRedBorder else RentPaidGreenBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = tr("Security Balance Due (Auto)", "सुरक्षा बकाया (ऑटो)"),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Slate900
+                                                )
+                                                Text(
+                                                    text = "₹${balanceDue.toInt()}",
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (balanceDue > 0) RentDueRed else RentPaidGreen
+                                                )
+                                            }
+                                        }
+
+                                        // Security Payment Date
+                                        OutlinedTextField(
+                                            value = securityDepositDate,
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text(tr("Security Paid Date *", "सुरक्षा भुगतान तारीख *")) },
+                                            trailingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.CalendarToday,
+                                                    contentDescription = "Pick Security Payment Date",
+                                                    tint = AccentBlue,
+                                                    modifier = Modifier.clickable {
+                                                        showDatePicker(securityDepositDate) { securityDepositDate = it }
+                                                    }
+                                                )
+                                            },
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .background(RentPaidGreen, CircleShape)
-                                                .size(14.dp)
+                                                .fillMaxWidth()
+                                                .clickable { showDatePicker(securityDepositDate) { securityDepositDate = it } },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = appOutlinedTextFieldColors()
                                         )
+
+                                        if (balanceDue > 0) {
+                                            OutlinedTextField(
+                                                value = securityPromiseDate,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text(tr("Promise Payment Date (Optional)", "बकाया अदा करने की वादा तारीख (वैकल्पिक)")) },
+                                                placeholder = { Text(tr("When tenant promised to pay balance", "बकाया जमा करने की संभावित तारीख")) },
+                                                trailingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CalendarToday,
+                                                        contentDescription = "Pick Promise Date",
+                                                        tint = AccentBlue,
+                                                        modifier = Modifier.clickable {
+                                                            showDatePicker(securityPromiseDate.ifBlank { todayFormatted }) {
+                                                                securityPromiseDate = it
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        showDatePicker(securityPromiseDate.ifBlank { todayFormatted }) {
+                                                            securityPromiseDate = it
+                                                        }
+                                                    },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                // Electricity Unit Rate (₹ per unit)
-                                OutlinedTextField(
-                                    value = unitRate,
-                                    onValueChange = { unitRate = it },
-                                    label = { Text("Electricity Rate (₹/unit)") },
-                                    placeholder = { Text("8.0") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    singleLine = true,
-                                    colors = appOutlinedTextFieldColors()
-                                )
+                                // Rent Start Date & Rent Cycle Card
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Monthly Rent & Cycle Settings", "किराया व किराया चक्र"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 14.sp
+                                        )
 
-                                // Fixed Water Bill / Maintenance (₹)
-                                OutlinedTextField(
-                                    value = waterCharge,
-                                    onValueChange = { waterCharge = it },
-                                    label = { Text("Fixed Water / Maint (₹)") },
-                                    placeholder = { Text("200") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    singleLine = true,
-                                    colors = appOutlinedTextFieldColors()
-                                )
+                                        OutlinedTextField(
+                                            value = monthlyRent,
+                                            onValueChange = { monthlyRent = it.filter { c -> c.isDigit() || c == '.' } },
+                                            label = { Text(tr("Monthly Rent (₹) *", "महीने का किराया (₹) *")) },
+                                            placeholder = { Text("5000") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("step4_monthly_rent_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        OutlinedTextField(
+                                            value = moveInDate,
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text(tr("Rent Start Date (Move-in Date) *", "किराया शुरू होने की तारीख *")) },
+                                            trailingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.CalendarToday,
+                                                    contentDescription = "Pick Rent Start Date",
+                                                    tint = AccentBlue,
+                                                    modifier = Modifier.clickable {
+                                                        showDatePicker(moveInDate) { moveInDate = it }
+                                                    }
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { showDatePicker(moveInDate) { moveInDate = it } },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        Text(
+                                            text = tr("Rent Cycle Type *", "किराया चक्र प्रकार *"),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.White)
+                                                .clickable { rentCycleType = "MONTH_1ST" }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            RadioButton(
+                                                selected = rentCycleType == "MONTH_1ST",
+                                                onClick = { rentCycleType = "MONTH_1ST" },
+                                                colors = RadioButtonDefaults.colors(selectedColor = Color.Black)
+                                            )
+                                            Text(tr("Option A: 1st of every month", "विकल्प A: हर महीने की 1 तारीख"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.White)
+                                                .clickable { rentCycleType = "MOVE_IN_DATE" }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            RadioButton(
+                                                selected = rentCycleType == "MOVE_IN_DATE",
+                                                onClick = { rentCycleType = "MOVE_IN_DATE" },
+                                                colors = RadioButtonDefaults.colors(selectedColor = Color.Black)
+                                            )
+                                            Text(tr("Option B: Custom Move-in Date Anniversary", "विकल्प B: दाखिला तारीख की सालगिरह"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+
+                                // Utility & Meter Card
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Slate50),
+                                    border = BorderStroke(1.dp, Slate100)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = tr("Electricity & Water Billing", "बिजली व पानी का बिल"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate900,
+                                            fontSize = 14.sp
+                                        )
+
+                                        OutlinedTextField(
+                                            value = initialMeter,
+                                            onValueChange = { initialMeter = it.filter { c -> c.isDigit() || c == '.' } },
+                                            label = { Text(tr("Initial Electricity Meter Reading *", "शुरुआती बिजली मीटर रीडिंग *")) },
+                                            placeholder = { Text("0") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("initial_meter_input"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            singleLine = true,
+                                            colors = appOutlinedTextFieldColors()
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { meterImageLauncher.launch("image/*") },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CameraAlt,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (meterPhotoUri != null) tr("Change Meter Photo", "मीटर फोटो बदलें") else tr("Capture Meter Photo (Optional)", "मीटर फोटो लें (वैकल्पिक)"),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+
+                                            if (meterPhotoUri != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                        .clickable { fullscreenPreviewUri = meterPhotoUri }
+                                                ) {
+                                                    AsyncImage(
+                                                        model = meterPhotoUri,
+                                                        contentDescription = "Meter Photo",
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            OutlinedTextField(
+                                                value = unitRate,
+                                                onValueChange = { unitRate = it },
+                                                label = { Text(tr("Rate (₹/unit) *", "दर (₹/यूनिट) *")) },
+                                                placeholder = { Text("8.0") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+
+                                            OutlinedTextField(
+                                                value = waterCharge,
+                                                onValueChange = { waterCharge = it },
+                                                label = { Text(tr("Fixed Water (₹)", "फिक्स्ड पानी बिल (₹)")) },
+                                                placeholder = { Text("200") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                singleLine = true,
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // ==========================================
-                // BOTTOM ACTION: SAVE BUTTON
-                // ==========================================
+                // Bottom Navigation Action Bar (Back / Next / Save)
                 Surface(
                     color = Color.White,
                     shadowElevation = 8.dp,
@@ -1140,147 +1591,232 @@ fun AddRenterDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (errorMessage.isNotBlank() && errorMessage != "SAVING") {
-                            Surface(
-                                color = Color(0xFFFEF2F2),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Warning,
-                                        contentDescription = "Error",
-                                        tint = Color(0xFFDC2626)
-                                    )
-                                    Text(
-                                        text = errorMessage,
-                                        color = Color(0xFFB91C1C),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                        // 4 Step Indicator Dots
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (step in 1..4) {
+                                val isCurrent = currentStep == step
+                                val isDone = currentStep > step
+                                val dotWidth = if (isCurrent) 24.dp else 8.dp
+                                val dotColor = when {
+                                    isCurrent -> AccentBlue
+                                    isDone -> RentPaidGreen
+                                    else -> Color(0xFFCBD5E1)
                                 }
+
+                                Box(
+                                    modifier = Modifier
+                                        .height(8.dp)
+                                        .width(dotWidth)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(dotColor)
+                                        .clickable(enabled = isDone) {
+                                            currentStep = step
+                                            errorMessage = ""
+                                        }
+                                )
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                // Group 1 Validation
-                                if (fullName.isBlank()) {
-                                    errorMessage = "Full Name is required"
-                                    return@Button
+                        // Navigation Buttons Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Back Button (If step > 1)
+                            if (currentStep > 1) {
+                                OutlinedButton(
+                                    onClick = {
+                                        currentStep--
+                                        errorMessage = ""
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate800)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowBack,
+                                        contentDescription = "Back",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = tr("Back", "पीछे"),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
                                 }
-                                if (mobileNumber.isBlank() || mobileNumber.length < 10) {
-                                    errorMessage = "A valid 10-digit Mobile Number is required"
-                                    return@Button
-                                }
+                            }
 
-                                // Group 1.5 Validation
-                                if (tenantCategory == "Family") {
-                                    if (familyHeadAadhar.isBlank() || familyHeadAadhar.length < 12) {
-                                        errorMessage = "Family Head 12-digit Aadhar Number is required"
-                                        return@Button
-                                    }
-                                } else {
-                                    for ((idx, rm) in roommates.withIndex()) {
-                                        if (rm.aadharNumber.isBlank() || rm.aadharNumber.length < 12) {
-                                            errorMessage = "Roommate ${idx + 1} 12-digit Aadhar Number is required"
+                            // Next Button (If step < 4) or Save Button (If step == 4)
+                            if (currentStep < 4) {
+                                Button(
+                                    onClick = {
+                                        val isStepValid = when (currentStep) {
+                                            1 -> validateStep1()
+                                            2 -> validateStep2()
+                                            3 -> validateStep3()
+                                            else -> true
+                                        }
+                                        if (isStepValid) {
+                                            currentStep++
+                                            errorMessage = ""
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("next_step_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                                ) {
+                                    Text(
+                                        text = tr("Next", "आगे बढ़ें"),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowForward,
+                                        contentDescription = "Next",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                // Step 4: Final Submit / Save Button
+                                Button(
+                                    onClick = {
+                                        if (!validateStep1() || !validateStep2() || !validateStep3() || !validateStep4()) {
                                             return@Button
                                         }
-                                    }
-                                }
 
-                                // Group 2 Validation
-                                if (roomNumber.isBlank()) {
-                                    errorMessage = "Room Number/Name is required"
-                                    return@Button
-                                }
-                                val occupiedRenter = existingRenters.find {
-                                    it.status == "ACTIVE" && it.roomNumber.equals(roomNumber.trim(), ignoreCase = true)
-                                }
-                                if (occupiedRenter != null) {
-                                    errorMessage = "Room '${roomNumber.trim()}' is already occupied by ${occupiedRenter.fullName}. Please select a vacant room."
-                                    return@Button
-                                }
-                                val rentVal = monthlyRent.toDoubleOrNull()
-                                if (rentVal == null || rentVal <= 0) {
-                                    errorMessage = "Valid Monthly Rent Amount is required"
-                                    return@Button
-                                }
+                                        val rentVal = monthlyRent.toDoubleOrNull() ?: 0.0
+                                        val totalSec = totalSecurity.toDoubleOrNull() ?: 0.0
+                                        val secPaid = securityPaid.toDoubleOrNull() ?: 0.0
+                                        val familyCount = totalFamilyMembersStr.toIntOrNull() ?: 1
 
-                                // Group 3 Validation
-                                val totalSec = totalSecurity.toDoubleOrNull()
-                                if (totalSec == null) {
-                                    errorMessage = "Total Security Deposit is required"
-                                    return@Button
+                                        val roommatesSummary = if (tenantCategory == "Bachelor") {
+                                            roommates.mapIndexed { idx, rm ->
+                                                "Roommate ${idx + 1}: ${rm.name.ifBlank { "N/A" }} | Aadhar: ${rm.aadharNumber}"
+                                            }.joinToString("\n")
+                                        } else null
+
+                                        val newRenter = RenterEntity(
+                                            id = renterToEdit?.id ?: 0,
+                                            fullName = fullName.trim(),
+                                            mobileNumber = mobileNumber.trim(),
+                                            emergencyContact = if (emergencyContact.isNotBlank()) emergencyContact.trim() else null,
+                                            photoUri = profilePhotoUri,
+                                            meterPhotoUri = meterPhotoUri,
+                                            tenantCategory = tenantCategory,
+                                            familyAadharNumber = familyHeadAadhar.ifBlank { null },
+                                            familyAadharPhotoUri = familyAadharPhotoUri,
+                                            villageStreet = villageStreet.trim(),
+                                            postOffice = postOffice.trim(),
+                                            policeStation = policeStation.trim(),
+                                            district = district.trim(),
+                                            stateName = stateName.trim(),
+                                            pincode = pincode.trim(),
+                                            totalFamilyMembers = familyCount,
+                                            roommatesInfo = roommatesSummary,
+                                            roomNumber = roomNumber.trim(),
+                                            monthlyRent = rentVal,
+                                            moveInDate = moveInDate,
+                                            totalSecurityAgreed = totalSec,
+                                            securityPaid = secPaid,
+                                            securityPaidDate = securityDepositDate,
+                                            securityPromiseDate = if (balanceDue > 0 && securityPromiseDate.isNotBlank()) securityPromiseDate else null,
+                                            initialElectricityMeter = initialMeter.toDoubleOrNull() ?: 0.0,
+                                            electricityUnitRate = unitRate.toDoubleOrNull() ?: 8.0,
+                                            fixedWaterCharge = waterCharge.toDoubleOrNull() ?: 200.0,
+                                            rentCycleType = rentCycleType,
+                                            isUtilitiesEnabled = true,
+                                            roomId = renterToEdit?.roomId,
+                                            currentDueBalance = renterToEdit?.currentDueBalance ?: 0.0,
+                                            status = renterToEdit?.status ?: "ACTIVE"
+                                        )
+
+                                        onSaveRenter(newRenter)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("save_renter_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Save",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (renterToEdit != null) tr("Update Renter", "अपडेट करें") else tr("Save Renter", "सबमिट करें"),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
                                 }
-                                val secPaid = securityPaid.toDoubleOrNull()
-                                if (secPaid == null) {
-                                    errorMessage = "Amount Paid First Time is required"
-                                    return@Button
-                                }
-
-                                val roommatesSummary = if (tenantCategory == "Bachelor") {
-                                    roommates.mapIndexed { idx, rm ->
-                                        "Roommate ${idx + 1}: ${rm.name.ifBlank { "N/A" }} | Aadhar: ${rm.aadharNumber}"
-                                    }.joinToString("\n")
-                                } else null
-
-                                if (errorMessage == "SAVING") return@Button
-                                errorMessage = "SAVING"
-
-                                val newRenter = RenterEntity(
-                                    fullName = fullName.trim(),
-                                    mobileNumber = mobileNumber.trim(),
-                                    photoUri = profilePhotoUri,
-                                    meterPhotoUri = meterPhotoUri,
-                                    tenantCategory = tenantCategory,
-                                    familyAadharNumber = if (tenantCategory == "Family") familyHeadAadhar else null,
-                                    familyAadharPhotoUri = if (tenantCategory == "Family") familyAadharPhotoUri else null,
-                                    roommatesInfo = roommatesSummary,
-                                    roomNumber = roomNumber.trim(),
-                                    monthlyRent = rentVal,
-                                    moveInDate = moveInDate,
-                                    totalSecurityAgreed = totalSec,
-                                    securityPaid = secPaid,
-                                    securityPaidDate = securityDepositDate,
-                                    securityPromiseDate = if (securityPromiseDate.isNotBlank()) securityPromiseDate else null,
-                                    initialElectricityMeter = initialMeter.toDoubleOrNull() ?: 0.0,
-                                    electricityUnitRate = unitRate.toDoubleOrNull() ?: 8.0,
-                                    fixedWaterCharge = waterCharge.toDoubleOrNull() ?: 200.0,
-                                    rentCycleType = rentCycleType,
-                                    isUtilitiesEnabled = true,
-                                    currentDueBalance = balanceDue,
-                                    status = "ACTIVE"
-                                )
-
-                                onSaveRenter(newRenter)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("save_renter_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
-                        ) {
-                            Text(
-                                text = "Save Renter Profile",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Image Cropper Dialog handler
+    pendingCropUri?.let { uriToCrop ->
+        val (titleEn, titleHi, defaultAspect) = when (cropTargetType) {
+            "PROFILE" -> Triple("Crop Profile Photo", "प्रोफाइल फोटो क्रॉप करें", CropAspectType.SQUARE)
+            "FAMILY_AADHAR", "ROOMMATE_AADHAR" -> Triple("Crop Aadhaar Card Photo", "आधार कार्ड फोटो क्रॉप करें", CropAspectType.DOCUMENT)
+            else -> Triple("Crop Meter Photo", "मीटर फोटो क्रॉप करें", CropAspectType.DOCUMENT)
+        }
+
+        ImageCropperDialog(
+            imageUri = uriToCrop,
+            initialAspectType = defaultAspect,
+            titleHi = if (isHindi) titleHi else titleEn,
+            titleEn = titleEn,
+            onDismiss = { pendingCropUri = null },
+            onImageCropped = { croppedUri ->
+                when (cropTargetType) {
+                    "PROFILE" -> profilePhotoUri = croppedUri.toString()
+                    "METER" -> meterPhotoUri = croppedUri.toString()
+                    "FAMILY_AADHAR" -> familyAadharPhotoUri = croppedUri.toString()
+                    "ROOMMATE_AADHAR" -> {
+                        val index = roommates.indexOfFirst { it.id == pendingAadharTarget }
+                        if (index != -1) {
+                            roommates[index] = roommates[index].copy(aadharPhotoUri = croppedUri.toString())
+                        }
+                        pendingAadharTarget = null
+                    }
+                }
+                pendingCropUri = null
+            }
+        )
+    }
+
+    // Fullscreen Image Viewer Dialog handler
+    fullscreenPreviewUri?.let { previewUri ->
+        FullscreenImageViewerDialog(
+            imageModel = previewUri,
+            title = tr("Aadhaar / Document Full View", "आधार / दस्तावेज पूरा देखें"),
+            onDismiss = { fullscreenPreviewUri = null }
+        )
     }
 }

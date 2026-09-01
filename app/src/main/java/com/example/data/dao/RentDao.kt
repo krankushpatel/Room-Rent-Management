@@ -2,6 +2,8 @@ package com.example.data.dao
 
 import androidx.room.*
 import com.example.data.model.BillEntity
+import com.example.data.model.ExpenseEntity
+import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
@@ -13,6 +15,9 @@ interface RentDao {
     // ROOMS
     @Query("SELECT * FROM rooms ORDER BY roomNumber ASC")
     fun getAllRooms(): Flow<List<RoomEntity>>
+
+    @Query("SELECT * FROM rooms")
+    suspend fun getAllRoomsList(): List<RoomEntity>
 
     @Query("SELECT * FROM rooms WHERE roomNumber = :roomNumber LIMIT 1")
     suspend fun getRoomByNumber(roomNumber: String): RoomEntity?
@@ -49,6 +54,9 @@ interface RentDao {
     @Query("SELECT * FROM bills ORDER BY createdDate DESC")
     fun getAllBills(): Flow<List<BillEntity>>
 
+    @Query("SELECT * FROM bills")
+    suspend fun getAllBillsList(): List<BillEntity>
+
     @Query("SELECT * FROM bills WHERE renterId = :renterId ORDER BY createdDate DESC")
     fun getBillsForRenter(renterId: Int): Flow<List<BillEntity>>
 
@@ -74,6 +82,9 @@ interface RentDao {
     @Query("SELECT * FROM payment_logs ORDER BY paymentDate DESC")
     fun getAllPayments(): Flow<List<PaymentLogEntity>>
 
+    @Query("SELECT * FROM payment_logs")
+    suspend fun getAllPaymentsList(): List<PaymentLogEntity>
+
     @Query("SELECT * FROM payment_logs WHERE renterId = :renterId ORDER BY paymentDate DESC")
     fun getPaymentsForRenter(renterId: Int): Flow<List<PaymentLogEntity>>
 
@@ -85,6 +96,35 @@ interface RentDao {
 
     @Query("DELETE FROM payment_logs WHERE renterId = :renterId")
     suspend fun deletePaymentsForRenter(renterId: Int)
+
+    // EXPENSES
+    @Query("SELECT * FROM expenses ORDER BY dateMs DESC")
+    fun getAllExpenses(): Flow<List<ExpenseEntity>>
+
+    @Query("SELECT * FROM expenses")
+    suspend fun getAllExpensesList(): List<ExpenseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExpense(expense: ExpenseEntity): Long
+
+    @Delete
+    suspend fun deleteExpense(expense: ExpenseEntity)
+
+    // PAST RENTERS
+    @Query("SELECT * FROM past_renters ORDER BY endedDateMs DESC")
+    fun getAllPastRenters(): Flow<List<PastRenterEntity>>
+
+    @Query("SELECT * FROM past_renters")
+    suspend fun getAllPastRentersList(): List<PastRenterEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPastRenter(pastRenter: PastRenterEntity): Long
+
+    @Delete
+    suspend fun deletePastRenter(pastRenter: PastRenterEntity)
+
+    @Query("DELETE FROM past_renters")
+    suspend fun deleteAllPastRenters()
 
     // CLEAR ALL DATA
     @Query("DELETE FROM rooms")
@@ -98,4 +138,7 @@ interface RentDao {
 
     @Query("DELETE FROM payment_logs")
     suspend fun deleteAllPayments()
+
+    @Query("DELETE FROM expenses")
+    suspend fun deleteAllExpenses()
 }

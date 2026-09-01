@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.example.data.dao.RentDao
 import com.example.data.model.BillEntity
+import com.example.data.model.ExpenseEntity
+import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
@@ -15,9 +17,11 @@ import com.example.data.model.RoomEntity
         RoomEntity::class,
         RenterEntity::class,
         BillEntity::class,
-        PaymentLogEntity::class
+        PaymentLogEntity::class,
+        ExpenseEntity::class,
+        PastRenterEntity::class
     ],
-    version = 5,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

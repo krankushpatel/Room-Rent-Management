@@ -8,6 +8,7 @@ data class RenterEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val fullName: String,
     val mobileNumber: String,
+    val emergencyContact: String? = null,
     val photoUri: String? = null,
     val meterPhotoUri: String? = null,
     val roomId: Int? = null,
@@ -26,7 +27,14 @@ data class RenterEntity(
     val tenantCategory: String = "FAMILY", // "FAMILY" or "BACHELOR"
     val familyAadharNumber: String? = null,
     val familyAadharPhotoUri: String? = null,
+    val villageStreet: String = "",
+    val postOffice: String = "",
+    val policeStation: String = "",
+    val district: String = "",
+    val stateName: String = "",
+    val pincode: String = "",
     val roommatesInfo: String? = null, // JSON/String format for bachelor roommates
+    val totalFamilyMembers: Int = 1,
     val currentDueBalance: Double = 0.0, // Positive = Due (Red), 0 = Settled (Green), Negative = Advance
     val status: String = "ACTIVE" // "ACTIVE", "LEFT"
 )

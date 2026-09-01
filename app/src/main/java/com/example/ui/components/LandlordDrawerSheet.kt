@@ -8,9 +8,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -23,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppTheme
 import com.example.ui.theme.RentPaidGreen
 import com.example.ui.theme.Slate800
 import com.example.ui.theme.Slate900
@@ -46,13 +57,24 @@ fun LandlordDrawerSheet(
     landlordName: String,
     landlordPhotoUrl: String,
     userEmail: String,
+    isGuest: Boolean = false,
+    isSyncing: Boolean = false,
+    lastSyncStatus: String = "",
     selectedLanguage: String,
+    currentThemeMode: String = "SYSTEM",
+    onThemeModeSelect: (String) -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenExportData: () -> Unit = {},
+    onOpenPastTenants: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onRestoreNow: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
+    val colors = AppTheme.colors
+
     ModalDrawerSheet(
-        drawerContainerColor = Color.White,
+        drawerContainerColor = colors.surfaceCard,
         drawerTonalElevation = 6.dp,
         modifier = Modifier
             .width(310.dp)
@@ -112,13 +134,17 @@ fun LandlordDrawerSheet(
                                     Icon(
                                         imageVector = Icons.Default.VerifiedUser,
                                         contentDescription = null,
-                                        tint = RentPaidGreen,
+                                        tint = if (isGuest) Color(0xFFF59E0B) else RentPaidGreen,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (selectedLanguage == "HI") "मकान मालिक (Landlord)" else "Landlord Owner",
+                                        text = if (isGuest) {
+                                            if (selectedLanguage == "HI") "अतिथि मोड (Guest)" else "Guest Mode (Local)"
+                                        } else {
+                                            if (selectedLanguage == "HI") "मकान मालिक (Cloud)" else "Landlord Owner"
+                                        },
                                         fontSize = 12.sp,
-                                        color = Color(0xFF94A3B8),
+                                        color = if (isGuest) Color(0xFFFDE047) else Color(0xFF94A3B8),
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -134,14 +160,14 @@ fun LandlordDrawerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Navigation Options List
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     // Option 1: Profile (प्रोफाइल)
                     NavigationDrawerItem(
@@ -156,20 +182,23 @@ fun LandlordDrawerSheet(
                             Column {
                                 Text(
                                     text = if (selectedLanguage == "HI") "प्रोफाइल (Profile)" else "Profile",
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = colors.textPrimary
                                 )
                                 Text(
                                     text = if (selectedLanguage == "HI") "नाम और फोटो बदलें" else "Edit Name & Avatar",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = colors.textMuted
                                 )
                             }
                         },
                         selected = false,
                         onClick = onOpenProfile,
                         shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("drawer_option_profile")
@@ -188,24 +217,183 @@ fun LandlordDrawerSheet(
                             Column {
                                 Text(
                                     text = if (selectedLanguage == "HI") "सेटिंग्स (Settings)" else "App Settings",
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = colors.textPrimary
                                 )
                                 Text(
-                                    text = if (selectedLanguage == "HI") "भाषा (Hindi / English) चुनें" else "Change Language (HI / EN)",
+                                    text = if (selectedLanguage == "HI") "थीम, नाइट मोड व भाषा बदलें" else "Theme, Dark Mode & Language",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = colors.textMuted
                                 )
                             }
                         },
                         selected = false,
                         onClick = onOpenSettings,
                         shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("drawer_option_settings")
                     )
+
+                    // Option 3: Export Data (Excel / CSV)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = "Export Data",
+                                tint = Color(0xFF2563EB)
+                            )
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "डेटा एक्सपोर्ट करें (Excel / CSV)" else "Export Data (Excel / CSV)",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = if (selectedLanguage == "HI") "किराएदार, बिल, पेमेंट व खर्चों की रिपोर्ट" else "Download / share financial reports",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenExportData,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_export_data")
+                    )
+
+                    // Option 4: Past Tenants Archive (पूर्व किरायेदार रिकॉर्ड)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = "Past Data",
+                                tint = Color(0xFF8B5CF6)
+                            )
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "पूर्व किरायेदार रिकॉर्ड (Past Tenants)" else "Past Tenant Archive",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = if (selectedLanguage == "HI") "पुराने किरायदारों का इतिहास देखें" else "View past tenant history & records",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenPastTenants,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_past_tenants")
+                    )
+
+                    // Quick Theme Toggle Box in Drawer
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .testTag("drawer_theme_toggle_box")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectedLanguage == "HI") "थीम मोड:" else "Theme Mode:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // Light Button
+                                IconButton(
+                                    onClick = { onThemeModeSelect("LIGHT") },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(
+                                            if (currentThemeMode == "LIGHT") Color(0xFFF59E0B).copy(alpha = 0.25f) else Color.Transparent,
+                                            CircleShape
+                                        )
+                                        .testTag("drawer_theme_light_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LightMode,
+                                        contentDescription = "Light Theme",
+                                        tint = if (currentThemeMode == "LIGHT") Color(0xFFF59E0B) else colors.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                // Dark Button
+                                IconButton(
+                                    onClick = { onThemeModeSelect("DARK") },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(
+                                            if (currentThemeMode == "DARK") Color(0xFF818CF8).copy(alpha = 0.25f) else Color.Transparent,
+                                            CircleShape
+                                        )
+                                        .testTag("drawer_theme_dark_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DarkMode,
+                                        contentDescription = "Dark Theme",
+                                        tint = if (currentThemeMode == "DARK") Color(0xFF818CF8) else colors.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                // System Button
+                                IconButton(
+                                    onClick = { onThemeModeSelect("SYSTEM") },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(
+                                            if (currentThemeMode == "SYSTEM") Color(0xFF10B981).copy(alpha = 0.25f) else Color.Transparent,
+                                            CircleShape
+                                        )
+                                        .testTag("drawer_theme_system_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Brightness6,
+                                        contentDescription = "System Theme",
+                                        tint = if (currentThemeMode == "SYSTEM") Color(0xFF10B981) else colors.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -213,10 +401,10 @@ fun LandlordDrawerSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(14.dp)
             ) {
-                HorizontalDivider(color = Color(0xFFE2E8F0))
-                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = colors.border)
+                Spacer(modifier = Modifier.height(10.dp))
 
                 NavigationDrawerItem(
                     icon = {
@@ -237,6 +425,9 @@ fun LandlordDrawerSheet(
                     selected = false,
                     onClick = onSignOut,
                     shape = RoundedCornerShape(12.dp),
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("drawer_option_logout")

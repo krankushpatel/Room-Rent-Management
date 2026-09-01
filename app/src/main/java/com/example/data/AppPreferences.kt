@@ -34,9 +34,14 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_LAST_ACTIVE_USER_ID, null)
         set(value) = prefs.edit().putString(KEY_LAST_ACTIVE_USER_ID, value).apply()
 
+    var appThemeMode: String
+        get() = prefs.getString(KEY_APP_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+        set(value) = prefs.edit().putString(KEY_APP_THEME_MODE, value).apply()
+
     companion object {
         private const val KEY_HAS_COMPLETED_WELCOME = "has_completed_welcome"
         private const val KEY_SELECTED_LANGUAGE = "selected_language"
+        private const val KEY_APP_THEME_MODE = "app_theme_mode"
         private const val KEY_LANDLORD_NAME = "landlord_name"
         private const val KEY_LANDLORD_PHOTO_URL = "landlord_photo_url"
         private const val KEY_IS_LOGGED_IN = "is_logged_in"

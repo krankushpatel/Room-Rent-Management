@@ -29,6 +29,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppTheme
 import com.example.ui.theme.RentPaidGreen
 
 private val AVATAR_OPTIONS = listOf(
@@ -52,6 +53,7 @@ fun ProfileDialog(
     onSaveProfile: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val colors = AppTheme.colors
     var name by remember { mutableStateOf(currentName) }
     var selectedAvatarKey by remember { mutableStateOf(if (currentPhotoUrl.isBlank()) "avatar_1" else currentPhotoUrl) }
 
@@ -61,8 +63,9 @@ fun ProfileDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
+            color = colors.surfaceCard,
             tonalElevation = 8.dp,
+            border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -91,7 +94,7 @@ fun ProfileDialog(
                             text = if (selectedLanguage == "HI") "प्रोफाइल" else "Profile",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = colors.textPrimary
                         )
                     }
 
@@ -99,19 +102,19 @@ fun ProfileDialog(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color(0xFF64748B)
+                            tint = colors.textMuted
                         )
                     }
                 }
 
-                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 12.dp))
 
                 // Large Selected Avatar Preview
                 Box(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFEF08A))
+                        .background(if (colors.isDark) Color(0xFF334155) else Color(0xFFFEF08A))
                         .border(3.dp, Color(0xFF2563EB), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -127,7 +130,7 @@ fun ProfileDialog(
                     text = if (selectedLanguage == "HI") "प्रोफाइल फोटो / अवतार चुनें" else "Choose Profile Photo / Avatar",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF475569)
+                    color = colors.textMuted
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -143,10 +146,10 @@ fun ProfileDialog(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) Color(0xFFDBEAFE) else Color(0xFFF1F5F9))
+                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFDBEAFE)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)))
                                 .border(
                                     if (isSelected) 2.dp else 1.dp,
-                                    if (isSelected) Color(0xFF2563EB) else Color(0xFFCBD5E1),
+                                    if (isSelected) Color(0xFF2563EB) else colors.border,
                                     CircleShape
                                 )
                                 .clickable { selectedAvatarKey = key },
@@ -169,10 +172,10 @@ fun ProfileDialog(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) Color(0xFFDBEAFE) else Color(0xFFF1F5F9))
+                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFDBEAFE)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)))
                                 .border(
                                     if (isSelected) 2.dp else 1.dp,
-                                    if (isSelected) Color(0xFF2563EB) else Color(0xFFCBD5E1),
+                                    if (isSelected) Color(0xFF2563EB) else colors.border,
                                     CircleShape
                                 )
                                 .clickable { selectedAvatarKey = key },
@@ -190,18 +193,20 @@ fun ProfileDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = {
-                        Text(if (selectedLanguage == "HI") "नाम (Name)" else "Name")
+                        Text(if (selectedLanguage == "HI") "नाम (Owner Name)" else "Owner Name", color = colors.textMuted)
                     },
                     textStyle = TextStyle(
-                        color = Color(0xFF0F172A),
+                        color = colors.textPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF0F172A),
-                        unfocusedTextColor = Color(0xFF0F172A),
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
                         focusedBorderColor = Color(0xFF2563EB),
-                        unfocusedBorderColor = Color(0xFF94A3B8)
+                        unfocusedBorderColor = colors.border,
+                        focusedContainerColor = colors.surfaceCard,
+                        unfocusedContainerColor = colors.surfaceCard
                     ),
                     leadingIcon = {
                         Icon(
@@ -228,12 +233,12 @@ fun ProfileDialog(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color(0xFF64748B)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0F172A))
+                        border = BorderStroke(1.dp, colors.border),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
                     ) {
                         Text(
                             text = if (selectedLanguage == "HI") "रद्द करें" else "Cancel",
-                            color = Color(0xFF0F172A),
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )

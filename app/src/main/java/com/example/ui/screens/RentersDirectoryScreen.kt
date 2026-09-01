@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
@@ -32,31 +33,41 @@ fun RentersDirectoryScreen(
     bills: List<BillEntity> = emptyList(),
     onAddRenterClick: (String?) -> Unit,
     onAddRoomClick: () -> Unit,
+    onEditRoomClick: (RoomEntity) -> Unit = {},
     onCollectClick: (RenterEntity) -> Unit,
     onHistoryClick: (RenterEntity) -> Unit
 ) {
-    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "UNPAID", "PAID", "VACANT"
+    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "UNPAID", "PAID", "VACANT", "ALL_ROOMS"
 
     val occupiedRoomNumbers = remember(renters) {
-        renters.filter { it.status == "ACTIVE" }.map { it.roomNumber }.toSet()
+        renters.filter { it.status == "ACTIVE" }.map { it.roomNumber.trim().lowercase() }.toSet()
     }
 
     val vacantRooms = remember(rooms, occupiedRoomNumbers) {
-        rooms.filter { !occupiedRoomNumbers.contains(it.roomNumber) }
+        rooms.filter { !occupiedRoomNumbers.contains(it.roomNumber.trim().lowercase()) }
     }
 
-    val filteredRenters = remember(renters, selectedFilter) {
+    fun renterHasDue(r: RenterEntity): Boolean {
+        val pendingAdv = (r.totalSecurityAgreed - r.securityPaid).coerceAtLeast(0.0)
+        val rBills = bills.filter { it.renterId == r.id }
+        val rRentDue = if (rBills.isEmpty()) 0.0 else r.currentDueBalance.coerceAtLeast(0.0)
+        return (pendingAdv + rRentDue) > 0
+    }
+
+    val filteredRenters = remember(renters, bills, selectedFilter) {
         when (selectedFilter) {
-            "UNPAID" -> renters.filter { it.status == "ACTIVE" && it.currentDueBalance > 0 }
-            "PAID" -> renters.filter { it.status == "ACTIVE" && it.currentDueBalance <= 0 }
+            "UNPAID" -> renters.filter { it.status == "ACTIVE" && renterHasDue(it) }
+            "PAID" -> renters.filter { it.status == "ACTIVE" && !renterHasDue(it) }
             else -> renters.filter { it.status == "ACTIVE" }
         }
     }
 
+    val colors = AppTheme.colors
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate50)
+            .background(colors.background)
             .testTag("renters_directory_screen")
     ) {
         Column(
@@ -64,7 +75,7 @@ fun RentersDirectoryScreen(
         ) {
             // Header Bar
             Surface(
-                color = Color.White,
+                color = colors.surfaceCard,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -77,30 +88,36 @@ fun RentersDirectoryScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Renters Directory",
-                                color = Slate900,
+                                text = "Renters",
+                                color = colors.textPrimary,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${renters.size} Total Renters | ${vacantRooms.size} Vacant Rooms",
-                                color = Slate600,
+                                text = "Track rent details",
+                                color = colors.textMuted,
                                 fontSize = 12.sp
                             )
                         }
 
                         OutlinedButton(
                             onClick = onAddRoomClick,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                            shape = RoundedCornerShape(10.dp)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.HomeWork, contentDescription = null, modifier = Modifier.size(16.dp), tint = Slate900)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("+ Room", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(imageVector = Icons.Default.HomeWork, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("+ Room", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
-                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+                    HorizontalDivider(color = colors.border, thickness = 1.dp)
                 }
             }
 
@@ -124,8 +141,8 @@ fun RentersDirectoryScreen(
                         onClick = { selectedFilter = "UNPAID" },
                         label = {
                             Text(
-                                "Due (${renters.count { it.currentDueBalance > 0 }})",
-                                color = if (selectedFilter == "UNPAID") RentDueRed else RentDueRed
+                                "Due (${renters.count { it.status == "ACTIVE" && renterHasDue(it) }})",
+                                color = RentDueRed
                             )
                         }
                     )
@@ -136,7 +153,7 @@ fun RentersDirectoryScreen(
                         onClick = { selectedFilter = "PAID" },
                         label = {
                             Text(
-                                "Settled (${renters.count { it.currentDueBalance <= 0 }})",
+                                "Settled (${renters.count { it.status == "ACTIVE" && !renterHasDue(it) }})",
                                 color = RentPaidGreen
                             )
                         }
@@ -149,12 +166,20 @@ fun RentersDirectoryScreen(
                         label = { Text("Vacant Rooms (${vacantRooms.size})") }
                     )
                 }
+                item {
+                    FilterChip(
+                        selected = selectedFilter == "ALL_ROOMS",
+                        onClick = { selectedFilter = "ALL_ROOMS" },
+                        label = { Text("All Rooms (${rooms.size})") }
+                    )
+                }
             }
 
             // Main List Body
-            if (selectedFilter == "VACANT") {
-                // Display Vacant Rooms Layout
-                if (vacantRooms.isEmpty()) {
+            if (selectedFilter == "VACANT" || selectedFilter == "ALL_ROOMS") {
+                val roomsToDisplay = if (selectedFilter == "VACANT") vacantRooms else rooms
+
+                if (roomsToDisplay.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -163,17 +188,22 @@ fun RentersDirectoryScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "All rooms are currently occupied! Great job Ankush.",
-                                color = Slate800,
+                                text = if (selectedFilter == "VACANT") "All rooms are currently occupied!" else "No rooms added yet.",
+                                color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
                                 onClick = onAddRoomClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Slate900)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (colors.isDark) Color(0xFF38BDF8) else Slate900
+                                )
                             ) {
-                                Text("Add New Room", color = Color.White)
+                                Text(
+                                    "Add New Room",
+                                    color = if (colors.isDark) Color(0xFF0F172A) else Color.White
+                                )
                             }
                         }
                     }
@@ -183,11 +213,14 @@ fun RentersDirectoryScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(vacantRooms, key = { it.id }) { room ->
+                        items(roomsToDisplay, key = { it.id }) { room ->
+                            val isOccupied = occupiedRoomNumbers.contains(room.roomNumber.trim().lowercase()) || room.isOccupied
+
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                             ) {
                                 Row(
@@ -197,26 +230,51 @@ fun RentersDirectoryScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = room.roomNumber,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 18.sp,
-                                            color = Slate900
-                                        )
-                                        Text(
-                                            text = "${room.floor} | Default Rent: ₹${"%,.0f".format(room.defaultMonthlyRent)}",
-                                            fontSize = 12.sp,
-                                            color = Slate700
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = RentPaidGreenBg,
-                                            modifier = Modifier.padding(top = 4.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "VACANT",
-                                                color = RentPaidGreen,
+                                                text = room.roomNumber,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 18.sp,
+                                                color = colors.textPrimary
+                                            )
+                                            // Pencil Edit Icon
+                                            IconButton(
+                                                onClick = { onEditRoomClick(room) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Edit Room Details",
+                                                    tint = colors.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(2.dp))
+
+                                        Text(
+                                            text = "${room.floor} | Rent: ₹${"%,.0f".format(room.defaultMonthlyRent)} | Water: ₹${"%,.0f".format(room.defaultWaterBill)}",
+                                            fontSize = 12.sp,
+                                            color = colors.textMuted
+                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = if (isOccupied) {
+                                                if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFEFF6FF)
+                                            } else {
+                                                if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else RentPaidGreenBg
+                                            },
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isOccupied) "OCCUPIED" else "VACANT",
+                                                color = if (isOccupied) (if (colors.isDark) Color(0xFF60A5FA) else AccentBlue) else RentPaidGreen,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -224,18 +282,20 @@ fun RentersDirectoryScreen(
                                         }
                                     }
 
-                                    Button(
-                                        onClick = { onAddRenterClick(room.roomNumber) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PersonAdd,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("+ Assign", fontWeight = FontWeight.Bold)
+                                    if (!isOccupied) {
+                                        Button(
+                                            onClick = { onAddRenterClick(room.roomNumber) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PersonAdd,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("+ Assign", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
@@ -253,7 +313,7 @@ fun RentersDirectoryScreen(
                     ) {
                         Text(
                             text = "No renters found in this filter.",
-                            color = Slate700,
+                            color = colors.textMuted,
                             fontSize = 14.sp
                         )
                     }

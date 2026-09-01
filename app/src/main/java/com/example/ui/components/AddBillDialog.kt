@@ -48,6 +48,7 @@ private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
 fun AddBillDialog(
     renters: List<RenterEntity>,
     bills: List<BillEntity> = emptyList(),
+    preSelectedRenter: RenterEntity? = null,
     onDismiss: () -> Unit,
     onSaveBill: (BillEntity) -> Unit
 ) {
@@ -55,7 +56,15 @@ fun AddBillDialog(
     val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
     val currentMonthYear = monthYearFormat.format(calendar.time)
 
-    var selectedRenter by remember { mutableStateOf(renters.firstOrNull()) }
+    var selectedRenter by remember {
+        mutableStateOf(
+            if (preSelectedRenter != null) {
+                renters.find { it.id == preSelectedRenter.id } ?: preSelectedRenter
+            } else {
+                renters.firstOrNull()
+            }
+        )
+    }
     var expandedRenterDropdown by remember { mutableStateOf(false) }
 
     var billMonthYear by remember { mutableStateOf(RentBillingUtils.getNextBillMonthYear(selectedRenter, bills)) }

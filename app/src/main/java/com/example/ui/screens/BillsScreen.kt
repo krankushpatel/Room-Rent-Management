@@ -62,17 +62,19 @@ fun BillsScreen(
         }
     }
 
+    val colors = AppTheme.colors
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Slate50)
+            .background(colors.background)
             .testTag("bills_screen")
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
             // Header
-            Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = colors.surfaceCard, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Row(
                         modifier = Modifier
@@ -84,13 +86,13 @@ fun BillsScreen(
                         Column {
                             Text(
                                 text = "Monthly Rent Bills",
-                                color = Slate900,
+                                color = colors.textPrimary,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${dueBills.size} Due • ${paidBills.size} Paid",
-                                color = Slate600,
+                                color = colors.textMuted,
                                 fontSize = 12.sp
                             )
                         }
@@ -119,7 +121,9 @@ fun BillsScreen(
                             label = { Text("All Bills (${filteredBills.size})") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AccentBlue,
-                                selectedLabelColor = Color.White
+                                selectedLabelColor = Color.White,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                labelColor = colors.textPrimary
                             )
                         )
 
@@ -128,9 +132,10 @@ fun BillsScreen(
                             onClick = { selectedFilter = "DUE" },
                             label = { Text("Due (${dueBills.size})", fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RentDueRedBg,
-                                selectedLabelColor = RentDueRed,
-                                containerColor = Color.White
+                                selectedContainerColor = colors.rentDueBg,
+                                selectedLabelColor = colors.rentDueText,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                labelColor = colors.textMuted
                             )
                         )
 
@@ -139,14 +144,15 @@ fun BillsScreen(
                             onClick = { selectedFilter = "PAID" },
                             label = { Text("Paid (${paidBills.size})", fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RentPaidGreenBg,
-                                selectedLabelColor = RentPaidGreen,
-                                containerColor = Color.White
+                                selectedContainerColor = colors.rentPaidBg,
+                                selectedLabelColor = colors.rentPaidText,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                labelColor = colors.textMuted
                             )
                         )
                     }
 
-                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+                    HorizontalDivider(color = colors.border, thickness = 1.dp)
                 }
             }
 
@@ -162,7 +168,7 @@ fun BillsScreen(
                             text = if (selectedFilter == "DUE") "No outstanding due bills!"
                             else if (selectedFilter == "PAID") "No paid bills yet."
                             else "No bills generated yet.",
-                            color = Slate800,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -185,7 +191,8 @@ fun BillsScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(
@@ -203,22 +210,23 @@ fun BillsScreen(
                                             text = "${bill.renterName} (${bill.roomNumber})",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 16.sp,
-                                            color = Slate900
+                                            color = colors.textPrimary
                                         )
                                         Text(
                                             text = "Month: ${bill.billMonthYear}",
                                             fontSize = 12.sp,
-                                            color = Slate700
+                                            color = colors.textMuted
                                         )
                                     }
 
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
-                                        color = if (bill.status == "PAID") RentPaidGreenBg else RentDueRedBg
+                                        color = if (bill.status == "PAID") colors.rentPaidBg else colors.rentDueBg,
+                                        border = if (bill.status == "PAID") androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder) else androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
                                     ) {
                                         Text(
                                             text = if (bill.status == "PAID") "✓ PAID" else "• DUE",
-                                            color = if (bill.status == "PAID") RentPaidGreen else RentDueRed,
+                                            color = if (bill.status == "PAID") colors.rentPaidText else colors.rentDueText,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -232,8 +240,8 @@ fun BillsScreen(
                                 if (bill.billingPeriod.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFFF0F9FF),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0F2FE)),
+                                        color = if (colors.isDark) Color(0xFF0C4A6E).copy(alpha = 0.4f) else Color(0xFFF0F9FF),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, if (colors.isDark) Color(0xFF0284C7).copy(alpha = 0.5f) else Color(0xFFE0F2FE)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -243,7 +251,7 @@ fun BillsScreen(
                                             Icon(
                                                 imageVector = Icons.Default.CalendarToday,
                                                 contentDescription = null,
-                                                tint = Color(0xFF0284C7),
+                                                tint = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -251,7 +259,7 @@ fun BillsScreen(
                                                 text = "Cycle: ${bill.billingPeriod}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFF0369A1)
+                                                color = if (colors.isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
                                             )
                                         }
                                     }
@@ -261,7 +269,8 @@ fun BillsScreen(
                                 // Bill Breakdown Table
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = Slate50,
+                                    color = if (colors.isDark) colors.surfaceVariant else Slate50,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -271,26 +280,26 @@ fun BillsScreen(
                                         val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
                                         val consolidatedTotal = maxOf(bill.totalBillAmount, currentCharges + bill.previousDueAmount)
 
-                                        BillRow("Monthly Rent", "₹${"%,.0f".format(bill.rentAmount)}")
+                                        BillRow("Monthly Rent", "₹${"%,.0f".format(bill.rentAmount)}", colors = colors)
                                         if (bill.electricityCost > 0) {
-                                            BillRow("Electricity (${bill.electricityUnits} units)", "₹${"%,.1f".format(bill.electricityCost)}")
+                                            BillRow("Electricity (${bill.electricityUnits} units)", "₹${"%,.1f".format(bill.electricityCost)}", colors = colors)
                                         }
                                         if (bill.waterCharge > 0) {
-                                            BillRow("Water / Maintenance", "₹${"%,.0f".format(bill.waterCharge)}")
+                                            BillRow("Water / Maintenance", "₹${"%,.0f".format(bill.waterCharge)}", colors = colors)
                                         }
                                         if (bill.otherCharge > 0) {
-                                            BillRow("Other Charge", "₹${"%,.0f".format(bill.otherCharge)}")
+                                            BillRow("Other Charge", "₹${"%,.0f".format(bill.otherCharge)}", colors = colors)
                                         }
                                         if (bill.previousDueAmount > 0) {
-                                            BillRow("Previous Unpaid Balance", "+ ₹${"%,.0f".format(bill.previousDueAmount)}", isHighlight = true)
+                                            BillRow("Previous Unpaid Balance", "+ ₹${"%,.0f".format(bill.previousDueAmount)}", isHighlight = true, colors = colors)
                                         }
-                                        HorizontalDivider(color = Slate100, modifier = Modifier.padding(vertical = 4.dp))
+                                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Slate900)
-                                            Text("₹${"%,.0f".format(consolidatedTotal)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = RentDueRed)
+                                            Text("TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                            Text("₹${"%,.0f".format(consolidatedTotal)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = colors.rentDueText)
                                         }
                                     }
                                 }
@@ -309,7 +318,7 @@ fun BillsScreen(
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
                                         ) {
-                                            Text("Pay Rent", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Text("Collect Rent", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         }
                                     } else {
                                         Spacer(modifier = Modifier.width(1.dp))
@@ -334,13 +343,23 @@ fun BillsScreen(
 }
 
 @Composable
-private fun BillRow(label: String, value: String, isHighlight: Boolean = false) {
+private fun BillRow(label: String, value: String, isHighlight: Boolean = false, colors: AppThemeColors = AppTheme.colors) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontSize = 12.sp, color = if (isHighlight) RentDueRed else Slate800, fontWeight = if (isHighlight) FontWeight.Bold else FontWeight.Normal)
-        Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (isHighlight) RentDueRed else Slate900)
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = if (isHighlight) colors.rentDueText else colors.textMuted,
+            fontWeight = if (isHighlight) FontWeight.Bold else FontWeight.Normal
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isHighlight) colors.rentDueText else colors.textPrimary
+        )
     }
 }
 

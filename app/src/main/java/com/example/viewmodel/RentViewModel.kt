@@ -5,9 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.AuthManager
 import com.example.data.AppDatabase
+import com.example.data.FirebaseStorageRepository
 import com.example.data.FirestoreSyncRepository
 import com.example.data.RentRepository
 import com.example.data.model.BillEntity
+import com.example.data.model.ExpenseEntity
+import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
@@ -32,6 +35,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: RentRepository
     private val firestoreSync: FirestoreSyncRepository
+    private val storageRepository = FirebaseStorageRepository(application)
     private val appPreferences = AppPreferences(application)
 
     private val _hasCompletedWelcome = MutableStateFlow(appPreferences.hasCompletedWelcome)
@@ -39,6 +43,9 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedLanguage = MutableStateFlow(appPreferences.selectedLanguage)
     val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
+
+    private val _appThemeMode = MutableStateFlow(appPreferences.appThemeMode)
+    val appThemeMode: StateFlow<String> = _appThemeMode.asStateFlow()
 
     private val _landlordName = MutableStateFlow(appPreferences.landlordName)
     val landlordName: StateFlow<String> = _landlordName.asStateFlow()
@@ -50,6 +57,11 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     val allRenters: StateFlow<List<RenterEntity>>
     val allBills: StateFlow<List<BillEntity>>
     val allPayments: StateFlow<List<PaymentLogEntity>>
+    val allExpenses: StateFlow<List<ExpenseEntity>>
+    val allPastRenters: StateFlow<List<PastRenterEntity>>
+
+    val isSyncing: StateFlow<Boolean>
+    val lastSyncStatus: StateFlow<String>
 
     val ledgerOverview: StateFlow<LedgerOverviewState>
 
@@ -59,6 +71,9 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         val db = AppDatabase.getDatabase(application)
         repository = RentRepository(db.rentDao())
         firestoreSync = FirestoreSyncRepository(db.rentDao())
+
+        isSyncing = firestoreSync.isSyncing
+        lastSyncStatus = firestoreSync.lastSyncStatus
 
         allRooms = repository.allRooms
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -72,9 +87,20 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         allPayments = repository.allPayments
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        ledgerOverview = combine(allRenters, allPayments, allRooms) { renters, payments, rooms ->
-            val totalDue = renters.filter { it.status == "ACTIVE" && it.currentDueBalance > 0 }
-                .sumOf { it.currentDueBalance }
+        allExpenses = repository.allExpenses
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        allPastRenters = repository.allPastRenters
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        ledgerOverview = combine(allRenters, allBills, allPayments, allRooms) { renters, bills, payments, rooms ->
+            val totalDue = renters.filter { it.status == "ACTIVE" }
+                .sumOf { r ->
+                    val rBills = bills.filter { b -> b.renterId == r.id }
+                    val rPendingAdv = (r.totalSecurityAgreed - r.securityPaid).coerceAtLeast(0.0)
+                    val rRentDue = if (rBills.isEmpty()) 0.0 else r.currentDueBalance.coerceAtLeast(0.0)
+                    rPendingAdv + rRentDue
+                }
 
             val calendar = Calendar.getInstance()
             val currentMonth = calendar.get(Calendar.MONTH)
@@ -114,22 +140,112 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             currentUser.collectLatest { user ->
                 val currentUid = user?.uid
-                val lastUid = appPreferences.lastActiveUserId
-
-                if (lastUid != null && lastUid != currentUid) {
-                    repository.clearAllData()
-                } else if (currentUid == null && lastUid != null) {
-                    repository.clearAllData()
-                }
-
-                appPreferences.lastActiveUserId = currentUid
+                val prevUid = appPreferences.lastActiveUserId
 
                 if (user != null && !user.isGuest) {
-                    firestoreSync.startSync(user.uid)
+                    if (currentUid != null && currentUid != prevUid) {
+                        repository.clearAllData()
+                        appPreferences.lastActiveUserId = currentUid
+                    }
+                    firestoreSync.startSync(
+                        userId = user.uid,
+                        localOwnerName = _landlordName.value,
+                        localOwnerPhotoUrl = _landlordPhotoUrl.value,
+                        onProfileSync = { cloudName, cloudPhoto ->
+                            if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
+                                _landlordName.value = cloudName
+                                appPreferences.landlordName = cloudName
+                                if (cloudPhoto.isNotBlank()) {
+                                    _landlordPhotoUrl.value = cloudPhoto
+                                    appPreferences.landlordPhotoUrl = cloudPhoto
+                                }
+                                AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
+                            }
+                        }
+                    )
                 } else {
                     firestoreSync.stopSync()
                 }
             }
+        }
+    }
+
+    fun syncNow(onResult: ((Boolean, String) -> Unit)? = null) {
+        val user = currentUser.value
+        if (user != null && !user.isGuest) {
+            viewModelScope.launch {
+                // Upload any un-uploaded local renter documents first
+                try {
+                    val allLocalRenters = allRenters.value
+                    for (renter in allLocalRenters) {
+                        var photo = renter.photoUri
+                        var aadhar = renter.familyAadharPhotoUri
+                        var meter = renter.meterPhotoUri
+                        var modified = false
+
+                        if (!photo.isNullOrBlank() && !photo.startsWith("http")) {
+                            val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "profile", photo)
+                            if (!uploaded.isNullOrBlank() && uploaded != photo) {
+                                photo = uploaded
+                                modified = true
+                            }
+                        }
+                        if (!aadhar.isNullOrBlank() && !aadhar.startsWith("http")) {
+                            val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "aadhar", aadhar)
+                            if (!uploaded.isNullOrBlank() && uploaded != aadhar) {
+                                aadhar = uploaded
+                                modified = true
+                            }
+                        }
+                        if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
+                            val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "meter", meter)
+                            if (!uploaded.isNullOrBlank() && uploaded != meter) {
+                                meter = uploaded
+                                modified = true
+                            }
+                        }
+
+                        if (modified) {
+                            val updated = renter.copy(
+                                photoUri = photo,
+                                familyAadharPhotoUri = aadhar,
+                                meterPhotoUri = meter
+                            )
+                            repository.updateRenter(updated)
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                firestoreSync.syncAllLocalToCloud(user.uid, _landlordName.value, _landlordPhotoUrl.value, onResult)
+            }
+        } else {
+            onResult?.invoke(false, "Not signed in with a cloud account")
+        }
+    }
+
+    fun restoreFromCloudNow(onResult: ((Boolean, String) -> Unit)? = null) {
+        val user = currentUser.value
+        if (user != null && !user.isGuest) {
+            viewModelScope.launch {
+                val result = firestoreSync.pullAllDataFromCloud(user.uid) { cloudName, cloudPhoto ->
+                    if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
+                        _landlordName.value = cloudName
+                        appPreferences.landlordName = cloudName
+                        if (cloudPhoto.isNotBlank()) {
+                            _landlordPhotoUrl.value = cloudPhoto
+                            appPreferences.landlordPhotoUrl = cloudPhoto
+                        }
+                        AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
+                    }
+                }
+                result.onSuccess { count ->
+                    onResult?.invoke(true, "Restored $count records from cloud")
+                }.onFailure { ex ->
+                    onResult?.invoke(false, ex.localizedMessage ?: "Restore failed")
+                }
+            }
+        } else {
+            onResult?.invoke(false, "Not signed in with a cloud account")
         }
     }
 
@@ -142,7 +258,55 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     fun addRenter(renter: RenterEntity) {
         viewModelScope.launch {
             val generatedId = repository.addRenter(renter)
-            firestoreSync.pushRenter(renter.copy(id = generatedId.toInt()))
+            val finalId = generatedId.toInt()
+            val initialRenter = renter.copy(id = finalId)
+            firestoreSync.pushRenter(initialRenter)
+
+            val latestPayment = repository.getLatestPayment()
+            if (latestPayment != null && latestPayment.renterId == finalId) {
+                firestoreSync.pushPayment(latestPayment)
+            }
+
+            // Upload profile / aadhar / meter documents to Firebase Cloud Storage (< 500 KB)
+            val user = currentUser.value
+            if (user != null && !user.isGuest) {
+                var photo = initialRenter.photoUri
+                var aadhar = initialRenter.familyAadharPhotoUri
+                var meter = initialRenter.meterPhotoUri
+                var modified = false
+
+                if (!photo.isNullOrBlank() && !photo.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, finalId, "profile", photo)
+                    if (!uploaded.isNullOrBlank() && uploaded != photo) {
+                        photo = uploaded
+                        modified = true
+                    }
+                }
+                if (!aadhar.isNullOrBlank() && !aadhar.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, finalId, "aadhar", aadhar)
+                    if (!uploaded.isNullOrBlank() && uploaded != aadhar) {
+                        aadhar = uploaded
+                        modified = true
+                    }
+                }
+                if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, finalId, "meter", meter)
+                    if (!uploaded.isNullOrBlank() && uploaded != meter) {
+                        meter = uploaded
+                        modified = true
+                    }
+                }
+
+                if (modified) {
+                    val updated = initialRenter.copy(
+                        photoUri = photo,
+                        familyAadharPhotoUri = aadhar,
+                        meterPhotoUri = meter
+                    )
+                    repository.updateRenter(updated)
+                    firestoreSync.pushRenter(updated)
+                }
+            }
         }
     }
 
@@ -150,29 +314,87 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateRenter(renter)
             firestoreSync.pushRenter(renter)
+
+            val user = currentUser.value
+            if (user != null && !user.isGuest) {
+                var photo = renter.photoUri
+                var aadhar = renter.familyAadharPhotoUri
+                var meter = renter.meterPhotoUri
+                var modified = false
+
+                if (!photo.isNullOrBlank() && !photo.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "profile", photo)
+                    if (!uploaded.isNullOrBlank() && uploaded != photo) {
+                        photo = uploaded
+                        modified = true
+                    }
+                }
+                if (!aadhar.isNullOrBlank() && !aadhar.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "aadhar", aadhar)
+                    if (!uploaded.isNullOrBlank() && uploaded != aadhar) {
+                        aadhar = uploaded
+                        modified = true
+                    }
+                }
+                if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "meter", meter)
+                    if (!uploaded.isNullOrBlank() && uploaded != meter) {
+                        meter = uploaded
+                        modified = true
+                    }
+                }
+
+                if (modified) {
+                    val updated = renter.copy(
+                        photoUri = photo,
+                        familyAadharPhotoUri = aadhar,
+                        meterPhotoUri = meter
+                    )
+                    repository.updateRenter(updated)
+                    firestoreSync.pushRenter(updated)
+                }
+            }
         }
     }
 
     fun deleteRenter(renter: RenterEntity) {
         viewModelScope.launch {
             repository.deleteRenter(renter)
+            val room = repository.getRoomByNumber(renter.roomNumber)
+            if (room != null) {
+                firestoreSync.pushRoom(room)
+            }
             firestoreSync.deleteRenter(renter.id)
+        }
+    }
+
+    fun deletePastRenter(pastRenter: PastRenterEntity) {
+        viewModelScope.launch {
+            repository.deletePastRenter(pastRenter)
+            firestoreSync.deletePastRenter(pastRenter.id)
         }
     }
 
     fun settleDepositRefund(renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) {
         viewModelScope.launch {
             repository.settleDepositRefund(renterId, refundAmount, deductionAmount, remarks)
-            val updatedRenter = allRenters.value.find { it.id == renterId }
+            val updatedRenter = repository.getRenterById(renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)
             }
         }
     }
 
-    fun recordPayment(renterId: Int, amount: Double, paymentMode: String, remarks: String) {
+    fun recordPayment(
+        renterId: Int,
+        amount: Double,
+        paymentMode: String,
+        remarks: String,
+        paymentDateMs: Long = System.currentTimeMillis(),
+        paymentCategory: String = "RENT"
+    ) {
         viewModelScope.launch {
-            repository.recordPayment(renterId, amount, paymentMode, remarks)
+            repository.recordPayment(renterId, amount, paymentMode, remarks, paymentDateMs, paymentCategory)
             val updatedRenter = repository.getRenterById(renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)
@@ -226,6 +448,43 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateRoom(room: RoomEntity) {
+        viewModelScope.launch {
+            repository.updateRoom(room)
+            firestoreSync.pushRoom(room)
+        }
+    }
+
+    fun deleteRoom(room: RoomEntity) {
+        viewModelScope.launch {
+            repository.deleteRoom(room)
+            firestoreSync.deleteRoom(room.id)
+        }
+    }
+
+    fun addExpense(amount: Double, category: String, notes: String, dateMs: Long = System.currentTimeMillis()) {
+        viewModelScope.launch {
+            val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+            val formatted = dateFormat.format(Date(dateMs))
+            val expense = ExpenseEntity(
+                amount = amount,
+                category = category,
+                notes = notes,
+                dateMs = dateMs,
+                dateFormatted = formatted
+            )
+            val generatedId = repository.addExpense(expense)
+            firestoreSync.pushExpense(expense.copy(id = generatedId.toInt()))
+        }
+    }
+
+    fun deleteExpense(expense: ExpenseEntity) {
+        viewModelScope.launch {
+            repository.deleteExpense(expense)
+            firestoreSync.deleteExpense(expense.id)
+        }
+    }
+
     fun completeWelcome() {
         appPreferences.hasCompletedWelcome = true
         _hasCompletedWelcome.value = true
@@ -236,12 +495,26 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         _selectedLanguage.value = language
     }
 
+    fun setAppThemeMode(mode: String) {
+        appPreferences.appThemeMode = mode
+        _appThemeMode.value = mode
+    }
+
     fun updateLandlordProfile(name: String, photoUrl: String) {
         appPreferences.landlordName = name
         appPreferences.landlordPhotoUrl = photoUrl
         _landlordName.value = name
         _landlordPhotoUrl.value = photoUrl
         AuthManager.getInstance().updateUserProfile(name, photoUrl)
+        val user = currentUser.value
+        if (user != null && !user.isGuest) {
+            firestoreSync.pushOwnerProfile(
+                ownerName = name,
+                ownerPhotoUrl = photoUrl,
+                email = user.email,
+                targetUserId = user.uid
+            )
+        }
     }
 
     fun resetWelcomeForTesting() {
@@ -251,7 +524,12 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         viewModelScope.launch {
+            firestoreSync.stopSync()
             repository.clearAllData()
+            _landlordName.value = "My Property"
+            _landlordPhotoUrl.value = ""
+            appPreferences.landlordName = "My Property"
+            appPreferences.landlordPhotoUrl = ""
             appPreferences.lastActiveUserId = null
             AuthManager.getInstance().signOut()
         }

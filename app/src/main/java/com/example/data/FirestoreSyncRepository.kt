@@ -3,6 +3,8 @@ package com.example.data
 import android.util.Log
 import com.example.data.dao.RentDao
 import com.example.data.model.BillEntity
+import com.example.data.model.ExpenseEntity
+import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
@@ -12,7 +14,11 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class FirestoreSyncRepository(
     private val rentDao: RentDao
@@ -40,59 +46,76 @@ class FirestoreSyncRepository(
     }
     private val scope = CoroutineScope(Dispatchers.IO)
 
+    private var userProfileListener: ListenerRegistration? = null
     private var roomListener: ListenerRegistration? = null
     private var renterListener: ListenerRegistration? = null
     private var billListener: ListenerRegistration? = null
     private var paymentListener: ListenerRegistration? = null
+    private var expenseListener: ListenerRegistration? = null
+    private var pastRenterListener: ListenerRegistration? = null
 
     private var currentUserId: String? = null
 
-    fun startSync(userId: String) {
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _lastSyncStatus = MutableStateFlow<String>("Not synced")
+    val lastSyncStatus: StateFlow<String> = _lastSyncStatus.asStateFlow()
+
+    fun startSync(
+        userId: String,
+        localOwnerName: String = "",
+        localOwnerPhotoUrl: String = "",
+        onProfileSync: ((String, String) -> Unit)? = null
+    ) {
         val firestoreDb = db ?: return
-        if (currentUserId == userId) return
+        if (currentUserId == userId && renterListener != null) return
         stopSync()
         currentUserId = userId
 
         val userDocRef = firestoreDb.collection("users").document(userId)
 
+        scope.launch {
+            _isSyncing.value = true
+            try {
+                // Clear any stale local data before loading this user's cloud records
+                rentDao.deleteAllPastRenters()
+                rentDao.deleteAllPayments()
+                rentDao.deleteAllBills()
+                rentDao.deleteAllRenters()
+                rentDao.deleteAllRooms()
+                rentDao.deleteAllExpenses()
+
+                // Step 1: Explicitly pull this specific user's cloud data to populate local database
+                pullAllDataFromCloud(userId, onProfileSync)
+
+                _lastSyncStatus.value = "Synced successfully"
+            } catch (e: Exception) {
+                Log.w("FirestoreSync", "Initial sync error: ${e.message}")
+                _lastSyncStatus.value = "Sync warning: ${e.message}"
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+
+        // Listen for owner profile changes & sync across devices
+        userProfileListener = userDocRef.addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+            val cloudOwnerName = snapshot.getString("ownerName")
+            val cloudOwnerPhoto = snapshot.getString("ownerPhoto") ?: snapshot.getString("ownerPhotoUrl")
+            if (!cloudOwnerName.isNullOrBlank()) {
+                onProfileSync?.invoke(cloudOwnerName, cloudOwnerPhoto ?: "")
+            }
+        }
+
         // Listen for cloud changes & sync into local Room DB
         renterListener = userDocRef.collection("renters").addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("FirestoreSync", "Firestore listener error, stopping sync: ${error.message}")
-                stopSync()
-                return@addSnapshotListener
-            }
-            if (snapshot == null) return@addSnapshotListener
+            if (error != null || snapshot == null) return@addSnapshotListener
             scope.launch {
                 for (doc in snapshot.documents) {
                     try {
                         val validId = extractValidId(doc)
-                        val renter = RenterEntity(
-                            id = validId,
-                            fullName = doc.getString("fullName") ?: "",
-                            mobileNumber = doc.getString("mobileNumber") ?: "",
-                            photoUri = doc.getString("photoUri"),
-                            meterPhotoUri = doc.getString("meterPhotoUri"),
-                            roomId = doc.getLong("roomId")?.toInt(),
-                            roomNumber = doc.getString("roomNumber") ?: "",
-                            monthlyRent = doc.getDouble("monthlyRent") ?: 0.0,
-                            moveInDate = doc.getString("moveInDate") ?: "",
-                            totalSecurityAgreed = doc.getDouble("totalSecurityAgreed") ?: 0.0,
-                            securityPaid = doc.getDouble("securityPaid") ?: 0.0,
-                            securityPaidDate = doc.getString("securityPaidDate") ?: "",
-                            securityPromiseDate = doc.getString("securityPromiseDate"),
-                            initialElectricityMeter = doc.getDouble("initialElectricityMeter") ?: 0.0,
-                            electricityUnitRate = doc.getDouble("electricityUnitRate") ?: 8.0,
-                            fixedWaterCharge = doc.getDouble("fixedWaterCharge") ?: 200.0,
-                            rentCycleType = doc.getString("rentCycleType") ?: "MONTH_1ST",
-                            isUtilitiesEnabled = doc.getBoolean("isUtilitiesEnabled") ?: true,
-                            tenantCategory = doc.getString("tenantCategory") ?: "FAMILY",
-                            familyAadharNumber = doc.getString("familyAadharNumber"),
-                            familyAadharPhotoUri = doc.getString("familyAadharPhotoUri"),
-                            roommatesInfo = doc.getString("roommatesInfo"),
-                            currentDueBalance = doc.getDouble("currentDueBalance") ?: 0.0,
-                            status = doc.getString("status") ?: "ACTIVE"
-                        )
+                        val renter = parseRenterFromDoc(doc, validId)
                         rentDao.insertRenter(renter)
                     } catch (e: Exception) {
                         Log.w("FirestoreSync", "Error syncing renter: ${e.message}")
@@ -102,24 +125,12 @@ class FirestoreSyncRepository(
         }
 
         roomListener = userDocRef.collection("rooms").addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("FirestoreSync", "Room listener error, stopping sync: ${error.message}")
-                stopSync()
-                return@addSnapshotListener
-            }
-            if (snapshot == null) return@addSnapshotListener
+            if (error != null || snapshot == null) return@addSnapshotListener
             scope.launch {
                 for (doc in snapshot.documents) {
                     try {
                         val validId = extractValidId(doc)
-                        val room = RoomEntity(
-                            id = validId,
-                            roomNumber = doc.getString("roomNumber") ?: "",
-                            floor = doc.getString("floor") ?: "Ground Floor",
-                            defaultMonthlyRent = doc.getDouble("defaultMonthlyRent") ?: 0.0,
-                            defaultWaterBill = doc.getDouble("defaultWaterBill") ?: 0.0,
-                            electricityUnitRate = doc.getDouble("electricityUnitRate") ?: 7.0
-                        )
+                        val room = parseRoomFromDoc(doc, validId)
                         rentDao.insertRoom(room)
                     } catch (e: Exception) {
                         Log.w("FirestoreSync", "Error syncing room: ${e.message}")
@@ -129,38 +140,12 @@ class FirestoreSyncRepository(
         }
 
         billListener = userDocRef.collection("bills").addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("FirestoreSync", "Bill listener error, stopping sync: ${error.message}")
-                stopSync()
-                return@addSnapshotListener
-            }
-            if (snapshot == null) return@addSnapshotListener
+            if (error != null || snapshot == null) return@addSnapshotListener
             scope.launch {
                 for (doc in snapshot.documents) {
                     try {
                         val validId = extractValidId(doc)
-                        val bill = BillEntity(
-                            id = validId,
-                            renterId = doc.getLong("renterId")?.toInt() ?: 0,
-                            renterName = doc.getString("renterName") ?: "",
-                            roomNumber = doc.getString("roomNumber") ?: "",
-                            billMonthYear = doc.getString("billMonthYear") ?: "",
-                            rentAmount = doc.getDouble("rentAmount") ?: 0.0,
-                            previousElectricityMeter = doc.getDouble("previousElectricityMeter") ?: 0.0,
-                            currentElectricityMeter = doc.getDouble("currentElectricityMeter") ?: 0.0,
-                            electricityUnits = doc.getDouble("electricityUnits") ?: 0.0,
-                            electricityCost = doc.getDouble("electricityCost") ?: 0.0,
-                            waterCharge = doc.getDouble("waterCharge") ?: 0.0,
-                            otherCharge = doc.getDouble("otherCharge") ?: 0.0,
-                            otherNote = doc.getString("otherNote") ?: "",
-                            totalBillAmount = doc.getDouble("totalBillAmount") ?: 0.0,
-                            paidAmount = doc.getDouble("paidAmount") ?: 0.0,
-                            status = doc.getString("status") ?: "UNPAID",
-                            createdDate = doc.getLong("createdDate") ?: System.currentTimeMillis(),
-                            dueDate = doc.getString("dueDate") ?: "",
-                            billingPeriod = doc.getString("billingPeriod") ?: "",
-                            previousDueAmount = doc.getDouble("previousDueAmount") ?: 0.0
-                        )
+                        val bill = parseBillFromDoc(doc, validId)
                         rentDao.insertBill(bill)
                     } catch (e: Exception) {
                         Log.w("FirestoreSync", "Error syncing bill: ${e.message}")
@@ -170,35 +155,292 @@ class FirestoreSyncRepository(
         }
 
         paymentListener = userDocRef.collection("payments").addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w("FirestoreSync", "Payment listener error, stopping sync: ${error.message}")
-                stopSync()
-                return@addSnapshotListener
-            }
-            if (snapshot == null) return@addSnapshotListener
+            if (error != null || snapshot == null) return@addSnapshotListener
             scope.launch {
                 for (doc in snapshot.documents) {
                     try {
                         val validId = extractValidId(doc)
-                        val payment = PaymentLogEntity(
-                            id = validId,
-                            renterId = doc.getLong("renterId")?.toInt() ?: 0,
-                            renterName = doc.getString("renterName") ?: "",
-                            roomNumber = doc.getString("roomNumber") ?: "",
-                            amountPaid = doc.getDouble("amountPaid") ?: 0.0,
-                            paymentMode = doc.getString("paymentMode") ?: "UPI",
-                            paymentDate = doc.getLong("paymentDate") ?: System.currentTimeMillis(),
-                            paymentDateFormatted = doc.getString("paymentDateFormatted") ?: "",
-                            billId = doc.getLong("billId")?.toInt(),
-                            remarks = doc.getString("remarks") ?: ""
-                        )
+                        val payment = parsePaymentFromDoc(doc, validId)
                         rentDao.insertPayment(payment)
+
+                        // Reconcile securityPaid if advance payment arrived
+                        val isAdv = payment.billId == null || payment.remarks.contains("Advance", ignoreCase = true) || payment.remarks.contains("Security", ignoreCase = true) || payment.remarks.contains("डिपॉजिट", ignoreCase = true)
+                        if (isAdv) {
+                            val renter = rentDao.getRenterById(payment.renterId)
+                            if (renter != null) {
+                                val allAdvPaid = rentDao.getAllPaymentsList()
+                                    .filter { it.renterId == renter.id && (it.billId == null || it.remarks.contains("Advance", ignoreCase = true) || it.remarks.contains("Security", ignoreCase = true) || it.remarks.contains("डिपॉजिट", ignoreCase = true)) }
+                                    .sumOf { it.amountPaid }
+                                val reconciled = maxOf(renter.securityPaid, allAdvPaid)
+                                if (reconciled != renter.securityPaid) {
+                                    val updatedRenter = renter.copy(
+                                        securityPaid = reconciled,
+                                        securityPromiseDate = if (reconciled >= renter.totalSecurityAgreed) null else renter.securityPromiseDate
+                                    )
+                                    rentDao.updateRenter(updatedRenter)
+                                    pushRenterWithUser(updatedRenter, userId)
+                                }
+                            }
+                        }
                     } catch (e: Exception) {
                         Log.w("FirestoreSync", "Error syncing payment: ${e.message}")
                     }
                 }
             }
         }
+
+        expenseListener = userDocRef.collection("expenses").addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+            scope.launch {
+                for (doc in snapshot.documents) {
+                    try {
+                        val validId = extractValidId(doc)
+                        val expense = parseExpenseFromDoc(doc, validId)
+                        rentDao.insertExpense(expense)
+                    } catch (e: Exception) {
+                        Log.w("FirestoreSync", "Error syncing expense: ${e.message}")
+                    }
+                }
+            }
+        }
+
+        pastRenterListener = userDocRef.collection("past_renters").addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+            scope.launch {
+                for (doc in snapshot.documents) {
+                    try {
+                        val validId = extractValidId(doc)
+                        val pastRenter = parsePastRenterFromDoc(doc, validId)
+                        rentDao.insertPastRenter(pastRenter)
+                    } catch (e: Exception) {
+                        Log.w("FirestoreSync", "Error syncing past renter: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun pullAllDataFromCloud(
+        userId: String,
+        onProfileSync: ((String, String) -> Unit)? = null
+    ): Result<Int> {
+        val firestoreDb = db ?: return Result.failure(Exception("Firestore not initialized"))
+        val userDocRef = firestoreDb.collection("users").document(userId)
+        var totalRestored = 0
+
+        return try {
+            _isSyncing.value = true
+
+            // Fetch profile
+            val profileDoc = userDocRef.get().await()
+            if (profileDoc.exists()) {
+                val cloudOwnerName = profileDoc.getString("ownerName")
+                val cloudOwnerPhoto = profileDoc.getString("ownerPhoto") ?: profileDoc.getString("ownerPhotoUrl")
+                if (!cloudOwnerName.isNullOrBlank()) {
+                    onProfileSync?.invoke(cloudOwnerName, cloudOwnerPhoto ?: "")
+                }
+            }
+
+            // Fetch Rooms
+            val roomsSnapshot = userDocRef.collection("rooms").get().await()
+            for (doc in roomsSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val room = parseRoomFromDoc(doc, validId)
+                rentDao.insertRoom(room)
+                totalRestored++
+            }
+
+            // Fetch Renters
+            val rentersSnapshot = userDocRef.collection("renters").get().await()
+            for (doc in rentersSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val renter = parseRenterFromDoc(doc, validId)
+                rentDao.insertRenter(renter)
+                totalRestored++
+            }
+
+            // Fetch Bills
+            val billsSnapshot = userDocRef.collection("bills").get().await()
+            for (doc in billsSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val bill = parseBillFromDoc(doc, validId)
+                rentDao.insertBill(bill)
+                totalRestored++
+            }
+
+            // Fetch Payments
+            val paymentsSnapshot = userDocRef.collection("payments").get().await()
+            for (doc in paymentsSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val payment = parsePaymentFromDoc(doc, validId)
+                rentDao.insertPayment(payment)
+                totalRestored++
+            }
+
+            // Fetch Expenses
+            val expensesSnapshot = userDocRef.collection("expenses").get().await()
+            for (doc in expensesSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val expense = parseExpenseFromDoc(doc, validId)
+                rentDao.insertExpense(expense)
+                totalRestored++
+            }
+
+            // Fetch Past Renters
+            val pastSnapshot = userDocRef.collection("past_renters").get().await()
+            for (doc in pastSnapshot.documents) {
+                val validId = extractValidId(doc)
+                val pastRenter = parsePastRenterFromDoc(doc, validId)
+                rentDao.insertPastRenter(pastRenter)
+                totalRestored++
+            }
+
+            // Automatic 2-way Reconciliation: Ensure securityPaid reflects all advance payment logs
+            val allRentersList = rentDao.getAllRentersList()
+            val allPaymentsList = rentDao.getAllPaymentsList()
+            for (r in allRentersList) {
+                val advLogs = allPaymentsList.filter { 
+                    it.renterId == r.id && (it.billId == null || it.remarks.contains("Advance", ignoreCase = true) || it.remarks.contains("Security", ignoreCase = true) || it.remarks.contains("डिपॉजिट", ignoreCase = true))
+                }
+                if (advLogs.isNotEmpty()) {
+                    val advSum = advLogs.sumOf { it.amountPaid }
+                    val reconciledSecPaid = maxOf(r.securityPaid, advSum)
+                    if (reconciledSecPaid != r.securityPaid) {
+                        val updatedR = r.copy(
+                            securityPaid = reconciledSecPaid,
+                            securityPromiseDate = if (reconciledSecPaid >= r.totalSecurityAgreed) null else r.securityPromiseDate
+                        )
+                        rentDao.updateRenter(updatedR)
+                        pushRenterWithUser(updatedR, userId)
+                    }
+                }
+            }
+
+            _lastSyncStatus.value = "Restored $totalRestored records from cloud"
+            Log.d("FirestoreSync", "Successfully pulled $totalRestored records from cloud for $userId")
+            Result.success(totalRestored)
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "Error pulling data from cloud: ${e.message}", e)
+            _lastSyncStatus.value = "Failed: ${e.message}"
+            Result.failure(e)
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+
+    private fun parseRenterFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): RenterEntity {
+        return RenterEntity(
+            id = validId,
+            fullName = doc.getString("fullName") ?: "",
+            mobileNumber = doc.getString("mobileNumber") ?: "",
+            emergencyContact = doc.getString("emergencyContact"),
+            photoUri = doc.getString("photoUri"),
+            meterPhotoUri = doc.getString("meterPhotoUri"),
+            roomId = doc.getLong("roomId")?.toInt(),
+            roomNumber = doc.getString("roomNumber") ?: "",
+            monthlyRent = doc.getDouble("monthlyRent") ?: 0.0,
+            moveInDate = doc.getString("moveInDate") ?: "",
+            totalSecurityAgreed = doc.getDouble("totalSecurityAgreed") ?: 0.0,
+            securityPaid = doc.getDouble("securityPaid") ?: 0.0,
+            securityPaidDate = doc.getString("securityPaidDate") ?: "",
+            securityPromiseDate = doc.getString("securityPromiseDate"),
+            initialElectricityMeter = doc.getDouble("initialElectricityMeter") ?: 0.0,
+            electricityUnitRate = doc.getDouble("electricityUnitRate") ?: 8.0,
+            fixedWaterCharge = doc.getDouble("fixedWaterCharge") ?: 200.0,
+            rentCycleType = doc.getString("rentCycleType") ?: "MONTH_1ST",
+            isUtilitiesEnabled = doc.getBoolean("isUtilitiesEnabled") ?: true,
+            tenantCategory = doc.getString("tenantCategory") ?: "FAMILY",
+            familyAadharNumber = doc.getString("familyAadharNumber"),
+            familyAadharPhotoUri = doc.getString("familyAadharPhotoUri"),
+            villageStreet = doc.getString("villageStreet") ?: "",
+            postOffice = doc.getString("postOffice") ?: "",
+            policeStation = doc.getString("policeStation") ?: "",
+            district = doc.getString("district") ?: "",
+            stateName = doc.getString("stateName") ?: "",
+            pincode = doc.getString("pincode") ?: "",
+            roommatesInfo = doc.getString("roommatesInfo"),
+            totalFamilyMembers = doc.getLong("totalFamilyMembers")?.toInt() ?: 1,
+            currentDueBalance = doc.getDouble("currentDueBalance") ?: 0.0,
+            status = doc.getString("status") ?: "ACTIVE"
+        )
+    }
+
+    private fun parseRoomFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): RoomEntity {
+        return RoomEntity(
+            id = validId,
+            roomNumber = doc.getString("roomNumber") ?: "",
+            floor = doc.getString("floor") ?: "Ground Floor",
+            defaultMonthlyRent = doc.getDouble("defaultMonthlyRent") ?: 0.0,
+            defaultWaterBill = doc.getDouble("defaultWaterBill") ?: 0.0,
+            electricityUnitRate = doc.getDouble("electricityUnitRate") ?: 7.0,
+            isOccupied = doc.getBoolean("isOccupied") ?: false
+        )
+    }
+
+    private fun parseBillFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): BillEntity {
+        return BillEntity(
+            id = validId,
+            renterId = doc.getLong("renterId")?.toInt() ?: 0,
+            renterName = doc.getString("renterName") ?: "",
+            roomNumber = doc.getString("roomNumber") ?: "",
+            billMonthYear = doc.getString("billMonthYear") ?: "",
+            rentAmount = doc.getDouble("rentAmount") ?: 0.0,
+            previousElectricityMeter = doc.getDouble("previousElectricityMeter") ?: 0.0,
+            currentElectricityMeter = doc.getDouble("currentElectricityMeter") ?: 0.0,
+            electricityUnits = doc.getDouble("electricityUnits") ?: 0.0,
+            electricityCost = doc.getDouble("electricityCost") ?: 0.0,
+            waterCharge = doc.getDouble("waterCharge") ?: 0.0,
+            otherCharge = doc.getDouble("otherCharge") ?: 0.0,
+            otherNote = doc.getString("otherNote") ?: "",
+            totalBillAmount = doc.getDouble("totalBillAmount") ?: 0.0,
+            paidAmount = doc.getDouble("paidAmount") ?: 0.0,
+            status = doc.getString("status") ?: "UNPAID",
+            createdDate = doc.getLong("createdDate") ?: System.currentTimeMillis(),
+            dueDate = doc.getString("dueDate") ?: "",
+            billingPeriod = doc.getString("billingPeriod") ?: "",
+            previousDueAmount = doc.getDouble("previousDueAmount") ?: 0.0
+        )
+    }
+
+    private fun parsePaymentFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): PaymentLogEntity {
+        return PaymentLogEntity(
+            id = validId,
+            renterId = doc.getLong("renterId")?.toInt() ?: 0,
+            renterName = doc.getString("renterName") ?: "",
+            roomNumber = doc.getString("roomNumber") ?: "",
+            amountPaid = doc.getDouble("amountPaid") ?: 0.0,
+            paymentMode = doc.getString("paymentMode") ?: "UPI",
+            paymentDate = doc.getLong("paymentDate") ?: System.currentTimeMillis(),
+            paymentDateFormatted = doc.getString("paymentDateFormatted") ?: "",
+            billId = doc.getLong("billId")?.toInt(),
+            remarks = doc.getString("remarks") ?: ""
+        )
+    }
+
+    private fun parseExpenseFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): ExpenseEntity {
+        return ExpenseEntity(
+            id = validId,
+            amount = doc.getDouble("amount") ?: 0.0,
+            category = doc.getString("category") ?: "Maintenance",
+            notes = doc.getString("notes") ?: "",
+            dateMs = doc.getLong("dateMs") ?: System.currentTimeMillis(),
+            dateFormatted = doc.getString("dateFormatted") ?: ""
+        )
+    }
+
+    private fun parsePastRenterFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): PastRenterEntity {
+        return PastRenterEntity(
+            id = validId,
+            roomNumber = doc.getString("roomNumber") ?: "",
+            name = doc.getString("name") ?: "",
+            mobileNumber = doc.getString("mobileNumber") ?: "",
+            aadharNumber = doc.getString("aadharNumber") ?: "",
+            address = doc.getString("address") ?: "",
+            startDate = doc.getString("startDate") ?: "",
+            endDate = doc.getString("endDate") ?: "",
+            endedDateMs = doc.getLong("endedDateMs") ?: System.currentTimeMillis(),
+            totalRentIncludingElectricity = doc.getDouble("totalRentIncludingElectricity") ?: 0.0
+        )
     }
 
     private fun extractValidId(doc: com.google.firebase.firestore.DocumentSnapshot): Int {
@@ -215,14 +457,20 @@ class FirestoreSyncRepository(
     }
 
     fun stopSync() {
+        userProfileListener?.remove()
         roomListener?.remove()
         renterListener?.remove()
         billListener?.remove()
         paymentListener?.remove()
+        expenseListener?.remove()
+        pastRenterListener?.remove()
+        userProfileListener = null
         roomListener = null
         renterListener = null
         billListener = null
         paymentListener = null
+        expenseListener = null
+        pastRenterListener = null
         currentUserId = null
     }
 
@@ -232,6 +480,7 @@ class FirestoreSyncRepository(
             "id" to renter.id,
             "fullName" to renter.fullName,
             "mobileNumber" to renter.mobileNumber,
+            "emergencyContact" to renter.emergencyContact,
             "photoUri" to renter.photoUri,
             "meterPhotoUri" to renter.meterPhotoUri,
             "roomId" to renter.roomId,
@@ -250,7 +499,14 @@ class FirestoreSyncRepository(
             "tenantCategory" to renter.tenantCategory,
             "familyAadharNumber" to renter.familyAadharNumber,
             "familyAadharPhotoUri" to renter.familyAadharPhotoUri,
+            "villageStreet" to renter.villageStreet,
+            "postOffice" to renter.postOffice,
+            "policeStation" to renter.policeStation,
+            "district" to renter.district,
+            "stateName" to renter.stateName,
+            "pincode" to renter.pincode,
             "roommatesInfo" to renter.roommatesInfo,
+            "totalFamilyMembers" to renter.totalFamilyMembers,
             "currentDueBalance" to renter.currentDueBalance,
             "status" to renter.status
         )
@@ -267,7 +523,8 @@ class FirestoreSyncRepository(
             "floor" to room.floor,
             "defaultMonthlyRent" to room.defaultMonthlyRent,
             "defaultWaterBill" to room.defaultWaterBill,
-            "electricityUnitRate" to room.electricityUnitRate
+            "electricityUnitRate" to room.electricityUnitRate,
+            "isOccupied" to room.isOccupied
         )
         db?.collection("users")?.document(userId)
             ?.collection("rooms")?.document(room.id.toString())
@@ -327,7 +584,6 @@ class FirestoreSyncRepository(
         val userRef = db?.collection("users")?.document(userId)
         userRef?.collection("renters")?.document(renterId.toString())?.delete()
 
-        // Delete associated bills in Firestore
         userRef?.collection("bills")
             ?.whereEqualTo("renterId", renterId)
             ?.get()
@@ -337,7 +593,6 @@ class FirestoreSyncRepository(
                 }
             }
 
-        // Delete associated payments in Firestore
         userRef?.collection("payments")
             ?.whereEqualTo("renterId", renterId)
             ?.get()
@@ -346,5 +601,246 @@ class FirestoreSyncRepository(
                     doc.reference.delete()
                 }
             }
+    }
+
+    fun pushExpense(expense: ExpenseEntity) {
+        val userId = currentUserId ?: return
+        val map = mapOf(
+            "id" to expense.id,
+            "amount" to expense.amount,
+            "category" to expense.category,
+            "notes" to expense.notes,
+            "dateMs" to expense.dateMs,
+            "dateFormatted" to expense.dateFormatted
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("expenses")?.document(expense.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    fun deleteExpense(expenseId: Int) {
+        val userId = currentUserId ?: return
+        db?.collection("users")?.document(userId)
+            ?.collection("expenses")?.document(expenseId.toString())?.delete()
+    }
+
+    fun deleteRoom(roomId: Int) {
+        val userId = currentUserId ?: return
+        db?.collection("users")?.document(userId)
+            ?.collection("rooms")?.document(roomId.toString())?.delete()
+    }
+
+    fun pushPastRenter(pastRenter: PastRenterEntity) {
+        val userId = currentUserId ?: return
+        val map = mapOf(
+            "id" to pastRenter.id,
+            "roomNumber" to pastRenter.roomNumber,
+            "name" to pastRenter.name,
+            "mobileNumber" to pastRenter.mobileNumber,
+            "aadharNumber" to pastRenter.aadharNumber,
+            "address" to pastRenter.address,
+            "startDate" to pastRenter.startDate,
+            "endDate" to pastRenter.endDate,
+            "endedDateMs" to pastRenter.endedDateMs,
+            "totalRentIncludingElectricity" to pastRenter.totalRentIncludingElectricity
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("past_renters")?.document(pastRenter.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    fun deletePastRenter(pastRenterId: Int) {
+        val userId = currentUserId ?: return
+        db?.collection("users")?.document(userId)
+            ?.collection("past_renters")?.document(pastRenterId.toString())?.delete()
+    }
+
+    fun pushOwnerProfile(ownerName: String, ownerPhotoUrl: String = "", email: String = "", targetUserId: String? = null) {
+        val userId = targetUserId ?: currentUserId ?: return
+        val map = mutableMapOf<String, Any>(
+            "ownerName" to ownerName,
+            "ownerPhoto" to ownerPhotoUrl,
+            "lastUpdated" to System.currentTimeMillis()
+        )
+        if (email.isNotBlank()) {
+            map["email"] = email
+        }
+        db?.collection("users")?.document(userId)?.set(map, SetOptions.merge())
+    }
+
+    fun syncAllLocalToCloud(targetUserId: String? = null, localOwnerName: String = "", localOwnerPhotoUrl: String = "", onComplete: ((Boolean, String) -> Unit)? = null) {
+        val userId = targetUserId ?: currentUserId ?: return
+        scope.launch {
+            try {
+                _isSyncing.value = true
+                // First pull to ensure we don't lose cloud data
+                pullAllDataFromCloud(userId)
+
+                if (localOwnerName.isNotBlank() && localOwnerName != "My Property") {
+                    pushOwnerProfile(localOwnerName, localOwnerPhotoUrl, "", userId)
+                }
+
+                val rooms = rentDao.getAllRoomsList()
+                rooms.forEach { pushRoomWithUser(it, userId) }
+
+                val renters = rentDao.getAllRentersList()
+                renters.forEach { pushRenterWithUser(it, userId) }
+
+                val bills = rentDao.getAllBillsList()
+                bills.forEach { pushBillWithUser(it, userId) }
+
+                val payments = rentDao.getAllPaymentsList()
+                payments.forEach { pushPaymentWithUser(it, userId) }
+
+                val expenses = rentDao.getAllExpensesList()
+                expenses.forEach { pushExpenseWithUser(it, userId) }
+
+                val pastRenters = rentDao.getAllPastRentersList()
+                pastRenters.forEach { pushPastRenterWithUser(it, userId) }
+
+                _lastSyncStatus.value = "Synced successfully"
+                Log.d("FirestoreSync", "All local data pushed to Firestore for user: $userId")
+                onComplete?.invoke(true, "All data backed up to cloud successfully")
+            } catch (e: Exception) {
+                Log.w("FirestoreSync", "Error syncing local data to Firestore: ${e.message}")
+                _lastSyncStatus.value = "Sync warning: ${e.message}"
+                onComplete?.invoke(false, e.localizedMessage ?: "Sync error")
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    private fun pushRenterWithUser(renter: RenterEntity, userId: String) {
+        val map = mapOf(
+            "id" to renter.id,
+            "fullName" to renter.fullName,
+            "mobileNumber" to renter.mobileNumber,
+            "emergencyContact" to renter.emergencyContact,
+            "photoUri" to renter.photoUri,
+            "meterPhotoUri" to renter.meterPhotoUri,
+            "roomId" to renter.roomId,
+            "roomNumber" to renter.roomNumber,
+            "monthlyRent" to renter.monthlyRent,
+            "moveInDate" to renter.moveInDate,
+            "totalSecurityAgreed" to renter.totalSecurityAgreed,
+            "securityPaid" to renter.securityPaid,
+            "securityPaidDate" to renter.securityPaidDate,
+            "securityPromiseDate" to renter.securityPromiseDate,
+            "initialElectricityMeter" to renter.initialElectricityMeter,
+            "electricityUnitRate" to renter.electricityUnitRate,
+            "fixedWaterCharge" to renter.fixedWaterCharge,
+            "rentCycleType" to renter.rentCycleType,
+            "isUtilitiesEnabled" to renter.isUtilitiesEnabled,
+            "tenantCategory" to renter.tenantCategory,
+            "familyAadharNumber" to renter.familyAadharNumber,
+            "familyAadharPhotoUri" to renter.familyAadharPhotoUri,
+            "villageStreet" to renter.villageStreet,
+            "postOffice" to renter.postOffice,
+            "policeStation" to renter.policeStation,
+            "district" to renter.district,
+            "stateName" to renter.stateName,
+            "pincode" to renter.pincode,
+            "roommatesInfo" to renter.roommatesInfo,
+            "totalFamilyMembers" to renter.totalFamilyMembers,
+            "currentDueBalance" to renter.currentDueBalance,
+            "status" to renter.status
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("renters")?.document(renter.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    private fun pushRoomWithUser(room: RoomEntity, userId: String) {
+        val map = mapOf(
+            "id" to room.id,
+            "roomNumber" to room.roomNumber,
+            "floor" to room.floor,
+            "defaultMonthlyRent" to room.defaultMonthlyRent,
+            "defaultWaterBill" to room.defaultWaterBill,
+            "electricityUnitRate" to room.electricityUnitRate,
+            "isOccupied" to room.isOccupied
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("rooms")?.document(room.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    private fun pushBillWithUser(bill: BillEntity, userId: String) {
+        val map = mapOf(
+            "id" to bill.id,
+            "renterId" to bill.renterId,
+            "renterName" to bill.renterName,
+            "roomNumber" to bill.roomNumber,
+            "billMonthYear" to bill.billMonthYear,
+            "rentAmount" to bill.rentAmount,
+            "previousElectricityMeter" to bill.previousElectricityMeter,
+            "currentElectricityMeter" to bill.currentElectricityMeter,
+            "electricityUnits" to bill.electricityUnits,
+            "electricityCost" to bill.electricityCost,
+            "waterCharge" to bill.waterCharge,
+            "otherCharge" to bill.otherCharge,
+            "otherNote" to bill.otherNote,
+            "totalBillAmount" to bill.totalBillAmount,
+            "paidAmount" to bill.paidAmount,
+            "status" to bill.status,
+            "createdDate" to bill.createdDate,
+            "dueDate" to bill.dueDate,
+            "billingPeriod" to bill.billingPeriod,
+            "previousDueAmount" to bill.previousDueAmount
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("bills")?.document(bill.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    private fun pushPaymentWithUser(payment: PaymentLogEntity, userId: String) {
+        val map = mapOf(
+            "id" to payment.id,
+            "renterId" to payment.renterId,
+            "renterName" to payment.renterName,
+            "roomNumber" to payment.roomNumber,
+            "amountPaid" to payment.amountPaid,
+            "paymentMode" to payment.paymentMode,
+            "paymentDate" to payment.paymentDate,
+            "paymentDateFormatted" to payment.paymentDateFormatted,
+            "billId" to payment.billId,
+            "remarks" to payment.remarks
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("payments")?.document(payment.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    private fun pushExpenseWithUser(expense: ExpenseEntity, userId: String) {
+        val map = mapOf(
+            "id" to expense.id,
+            "amount" to expense.amount,
+            "category" to expense.category,
+            "notes" to expense.notes,
+            "dateMs" to expense.dateMs,
+            "dateFormatted" to expense.dateFormatted
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("expenses")?.document(expense.id.toString())
+            ?.set(map, SetOptions.merge())
+    }
+
+    private fun pushPastRenterWithUser(pastRenter: PastRenterEntity, userId: String) {
+        val map = mapOf(
+            "id" to pastRenter.id,
+            "roomNumber" to pastRenter.roomNumber,
+            "name" to pastRenter.name,
+            "mobileNumber" to pastRenter.mobileNumber,
+            "aadharNumber" to pastRenter.aadharNumber,
+            "address" to pastRenter.address,
+            "startDate" to pastRenter.startDate,
+            "endDate" to pastRenter.endDate,
+            "endedDateMs" to pastRenter.endedDateMs,
+            "totalRentIncludingElectricity" to pastRenter.totalRentIncludingElectricity
+        )
+        db?.collection("users")?.document(userId)
+            ?.collection("past_renters")?.document(pastRenter.id.toString())
+            ?.set(map, SetOptions.merge())
     }
 }

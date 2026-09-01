@@ -38,6 +38,7 @@ import com.example.data.model.BillEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.ui.theme.*
+import com.example.util.FileCompressionUtils
 import com.example.util.RentBillingUtils
 import java.text.SimpleDateFormat
 import java.util.*
@@ -68,23 +69,98 @@ fun RenterHistoryDialog(
     payments: List<PaymentLogEntity>,
     onDismiss: () -> Unit,
     onDeleteTenant: (RenterEntity) -> Unit = {},
+    onEditTenant: (RenterEntity) -> Unit = {},
     onCollectPayment: (RenterEntity) -> Unit = {},
+    onAddBill: (RenterEntity) -> Unit = {},
     onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     var showPersonalInfoPopup by remember { mutableStateOf(false) }
     var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
     var showDepositRefundDialog by remember { mutableStateOf(false) }
+    var fullscreenImageUri by remember { mutableStateOf<String?>(null) }
 
-    val ledgerEntries = remember(bills, payments) {
+    val sortedBills = remember(bills) {
+        bills.sortedWith(
+            compareBy<BillEntity> { bill ->
+                RentBillingUtils.parseMonthYear(bill.billMonthYear)?.timeInMillis ?: bill.createdDate
+            }.thenBy { it.id }
+        )
+    }
+
+    val sortedPayments = remember(payments) {
+        payments.sortedWith(
+            compareBy<PaymentLogEntity> { it.id }.thenBy { it.paymentDate }
+        )
+    }
+
+    val ledgerEntries = remember(bills, payments, renter, sortedBills, sortedPayments) {
         val list = mutableListOf<LedgerEntry>()
         bills.forEach { list.add(LedgerEntry.Bill(it)) }
         payments.forEach { list.add(LedgerEntry.Payment(it)) }
-        list.sortByDescending { it.timestamp }
+        list.sortWith { a, b ->
+            val (cycleA, isPaymentA, idA) = when (a) {
+                is LedgerEntry.Bill -> {
+                    val idx = sortedBills.indexOf(a.billEntity)
+                    val cycle = if (idx >= 0) idx + 1 else 1
+                    Triple(cycle, 0, a.billEntity.id)
+                }
+                is LedgerEntry.Payment -> {
+                    val p = a.paymentEntity
+                    val linkedBill = if (p.billId != null) {
+                        sortedBills.find { it.id == p.billId }
+                    } else {
+                        val pIdx = sortedPayments.indexOf(p)
+                        if (pIdx in sortedBills.indices) sortedBills[pIdx] else null
+                    }
+                    val cycle = if (linkedBill != null) {
+                        sortedBills.indexOf(linkedBill) + 1
+                    } else {
+                        val pIdx = sortedPayments.indexOf(p)
+                        if (pIdx >= 0) pIdx + 1 else 1
+                    }
+                    Triple(cycle, 1, p.id)
+                }
+            }
+
+            val (cycleB, isPaymentB, idB) = when (b) {
+                is LedgerEntry.Bill -> {
+                    val idx = sortedBills.indexOf(b.billEntity)
+                    val cycle = if (idx >= 0) idx + 1 else 1
+                    Triple(cycle, 0, b.billEntity.id)
+                }
+                is LedgerEntry.Payment -> {
+                    val p = b.paymentEntity
+                    val linkedBill = if (p.billId != null) {
+                        sortedBills.find { it.id == p.billId }
+                    } else {
+                        val pIdx = sortedPayments.indexOf(p)
+                        if (pIdx in sortedBills.indices) sortedBills[pIdx] else null
+                    }
+                    val cycle = if (linkedBill != null) {
+                        sortedBills.indexOf(linkedBill) + 1
+                    } else {
+                        val pIdx = sortedPayments.indexOf(p)
+                        if (pIdx >= 0) pIdx + 1 else 1
+                    }
+                    Triple(cycle, 1, p.id)
+                }
+            }
+
+            if (cycleA != cycleB) {
+                cycleB.compareTo(cycleA)
+            } else if (isPaymentA != isPaymentB) {
+                isPaymentB.compareTo(isPaymentA)
+            } else {
+                idB.compareTo(idA)
+            }
+        }
         list
     }
 
-    val latestBill = remember(bills) { bills.maxByOrNull { it.createdDate } }
+    val latestBill = remember(bills, sortedBills) {
+        sortedBills.lastOrNull()
+    }
 
     // Rent Period Calculation
     val rentPeriodText = remember(renter, latestBill) {
@@ -230,7 +306,8 @@ fun RenterHistoryDialog(
                                     .background(
                                         if (renter.photoUri != null) Color.Transparent else AccentBlue
                                     )
-                                    .border(2.dp, Color.White, CircleShape),
+                                    .border(2.dp, Color.White, CircleShape)
+                                    .clickable { if (renter.photoUri != null) fullscreenImageUri = renter.photoUri },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (renter.photoUri != null) {
@@ -270,32 +347,6 @@ fun RenterHistoryDialog(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
-                            }
-                        }
-
-                        // Info and Delete Icons
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { showPersonalInfoPopup = true },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = "Personal Info",
-                                    tint = Color(0xFF94A3B8)
-                                )
-                            }
-                            IconButton(
-                                onClick = { showDeleteConfirmationDialog = true },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("header_delete_tenant_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Remove Tenant",
-                                    tint = RentDueRed
-                                )
                             }
                         }
                     }
@@ -350,6 +401,14 @@ fun RenterHistoryDialog(
                             HorizontalDivider(color = Color(0xFFF1F5F9))
 
                             // Breakdown Lines
+                            val pendingAdvance = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
+                            val rentDue = if (latestBill == null) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+                            val totalPayable = if (latestBill == null) {
+                                pendingAdvance
+                            } else {
+                                rentDue + pendingAdvance
+                            }
+
                             if (latestBill == null) {
                                 // Display Advance Deposit Breakdown for New Renter without bill
                                 Row(
@@ -366,13 +425,13 @@ fun RenterHistoryDialog(
                                     Text(text = "Advance Paid", fontSize = 13.sp, color = Slate700)
                                     Text(text = "₹${"%,.0f".format(renter.securityPaid)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RentPaidGreen)
                                 }
-                                if (renter.currentDueBalance > 0) {
+                                if (pendingAdvance > 0) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(text = "Advance Due", fontSize = 13.sp, color = RentDueRed, fontWeight = FontWeight.Bold)
-                                        Text(text = "₹${"%,.0f".format(renter.currentDueBalance)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
+                                        Text(text = "₹${"%,.0f".format(pendingAdvance)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
                                     }
                                 }
                             } else {
@@ -414,6 +473,15 @@ fun RenterHistoryDialog(
                                         Text(text = "₹${"%,.0f".format(previousDue)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
                                     }
                                 }
+                                if (pendingAdvance > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(text = "Pending Advance", fontSize = 13.sp, color = RentDueRed, fontWeight = FontWeight.Bold)
+                                        Text(text = "₹${"%,.0f".format(pendingAdvance)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
+                                    }
+                                }
                             }
 
                             HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 1.dp)
@@ -431,17 +499,17 @@ fun RenterHistoryDialog(
                                     color = Slate900
                                 )
                                 Text(
-                                    text = "₹${"%,.0f".format(renter.currentDueBalance)}",
+                                    text = "₹${"%,.0f".format(totalPayable)}",
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (renter.currentDueBalance > 0) RentDueRed else RentPaidGreen
+                                    color = if (totalPayable > 0) RentDueRed else RentPaidGreen
                                 )
                             }
 
                             // Subtext Status line
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (renter.currentDueBalance <= 0) RentPaidGreenBg else RentDueRedBg,
+                                color = if (totalPayable <= 0) RentPaidGreenBg else RentDueRedBg,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -450,25 +518,27 @@ fun RenterHistoryDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (renter.currentDueBalance <= 0) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                        imageVector = if (totalPayable <= 0) Icons.Default.CheckCircle else Icons.Default.Warning,
                                         contentDescription = null,
-                                        tint = if (renter.currentDueBalance <= 0) RentPaidGreen else RentDueRed,
+                                        tint = if (totalPayable <= 0) RentPaidGreen else RentDueRed,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = when {
-                                            renter.currentDueBalance <= 0 -> "Sab clear hai (Settled)"
-                                            latestBill == null -> "Advance baaki hai (Due: ₹${"%,.0f".format(renter.currentDueBalance)})"
-                                            else -> "Rent due pending (Due: ₹${"%,.0f".format(renter.currentDueBalance)})"
+                                            totalPayable <= 0 -> "Sab clear hai (Settled)"
+                                            latestBill == null && pendingAdvance > 0 -> "Advance baaki hai (Due: ₹${"%,.0f".format(pendingAdvance)})"
+                                            pendingAdvance > 0 && rentDue <= 0 -> "Advance baaki hai (Due: ₹${"%,.0f".format(pendingAdvance)})"
+                                            pendingAdvance > 0 && rentDue > 0 -> "Advance + Rent due (Due: ₹${"%,.0f".format(totalPayable)})"
+                                            else -> "Rent due pending (Due: ₹${"%,.0f".format(rentDue)})"
                                         },
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (renter.currentDueBalance <= 0) RentPaidGreen else RentDueRed
+                                        color = if (totalPayable <= 0) RentPaidGreen else RentDueRed
                                     )
                                 }
                             }
 
-                            if (renter.currentDueBalance > 0) {
+                            if (totalPayable > 0) {
                                 Button(
                                     onClick = { onCollectPayment(renter) },
                                     colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen),
@@ -486,7 +556,7 @@ fun RenterHistoryDialog(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "PAY NOW (₹${"%,.0f".format(renter.currentDueBalance)})",
+                                        text = "PAY NOW (₹${"%,.0f".format(totalPayable)})",
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.sp,
                                         color = Color.White
@@ -497,21 +567,21 @@ fun RenterHistoryDialog(
                     }
 
                     // ========================================================
-                    // QUICK ACTION LOGO BUTTONS (Reminder ke liye)
+                    // QUICK ACTION LOGO BUTTONS (WhatsApp, SMS & +Bill)
                     // ========================================================
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left: WhatsApp Green Logo Button
+                        // 1. WhatsApp Green Logo Button
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { sendWhatsAppReminder() }
                                 .testTag("whatsapp_reminder_btn"),
                             color = Color(0xFF25D366),
@@ -519,32 +589,32 @@ fun RenterHistoryDialog(
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Chat,
                                     contentDescription = "WhatsApp Reminder",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "WhatsApp",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        // Right: SMS Blue Logo Button
+                        // 2. SMS Blue Logo Button
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { sendSmsReminder() }
                                 .testTag("sms_reminder_btn"),
                             color = Color(0xFF2563EB),
@@ -552,20 +622,55 @@ fun RenterHistoryDialog(
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Message,
                                     contentDescription = "SMS Reminder",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "SMS Message",
+                                    text = "SMS",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // 3. + Bill Button
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAddBill(renter) }
+                                .testTag("renter_profile_add_bill_btn"),
+                            color = Color(0xFF4F46E5),
+                            shadowElevation = 2.dp
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ReceiptLong,
+                                    contentDescription = "Generate Bill",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "+ Bill",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -733,42 +838,81 @@ fun RenterHistoryDialog(
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     }
-                                                    Column {
+                                                    Column(modifier = Modifier.weight(1f, fill = false)) {
                                                         Text(
-                                                            text = "Rent Paid (${payment.paymentMode})",
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 14.sp,
-                                                            color = Slate900
+                                                             text = "Rent Paid (${payment.paymentMode})",
+                                                             fontWeight = FontWeight.Bold,
+                                                             fontSize = 14.sp,
+                                                             color = Slate900,
+                                                             maxLines = 1,
+                                                             overflow = TextOverflow.Ellipsis
+                                                         )
+                                                        val paymentDateStr = if (payment.paymentDateFormatted.isNotBlank()) {
+                                                            payment.paymentDateFormatted
+                                                        } else {
+                                                            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(payment.paymentDate))
+                                                        }
+                                                        Text(
+                                                            text = paymentDateStr,
+                                                            fontSize = 11.sp,
+                                                            color = Color(0xFF64748B)
                                                         )
-                                                        val periodRangeText = remember(payment.paymentDate, renter) {
-                                                            val cal = Calendar.getInstance().apply { timeInMillis = payment.paymentDate }
-                                                            val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
-                                                            val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
-                                                            val dateFormat = SimpleDateFormat("d MMM yy", Locale.ENGLISH)
-
-                                                            if (renter.rentCycleType == "MOVE_IN_DATE" && moveInDay > 1) {
-                                                                val startCal = (cal.clone() as Calendar).apply {
-                                                                    val maxDays = getActualMaximum(Calendar.DAY_OF_MONTH)
-                                                                    set(Calendar.DAY_OF_MONTH, moveInDay.coerceAtMost(maxDays))
-                                                                }
-                                                                val endCal = (startCal.clone() as Calendar).apply {
-                                                                    add(Calendar.MONTH, 1)
-                                                                }
-                                                                "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                                                        val periodRangeText = remember(payment, sortedBills, sortedPayments, renter) {
+                                                            val linkedBill = if (payment.billId != null) {
+                                                                sortedBills.find { it.id == payment.billId }
                                                             } else {
-                                                                val startCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
-                                                                val endCal = (startCal.clone() as Calendar).apply {
-                                                                    add(Calendar.MONTH, 1)
-                                                                    set(Calendar.DAY_OF_MONTH, 1)
+                                                                null
+                                                            }
+
+                                                            if (linkedBill != null) {
+                                                                if (linkedBill.billingPeriod.isNotBlank()) {
+                                                                    linkedBill.billingPeriod
+                                                                } else {
+                                                                    RentBillingUtils.calculateBillingPeriod(renter, linkedBill.billMonthYear).periodDisplay
                                                                 }
-                                                                "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                                                            } else if (payment.remarks.contains("Advance", ignoreCase = true) || payment.remarks.contains("Security", ignoreCase = true) || payment.remarks.contains("डिपॉजिट", ignoreCase = true)) {
+                                                                "Advance / Security Deposit (सिक्योरिटी)"
+                                                            } else {
+                                                                val pIdx = sortedPayments.indexOf(payment).coerceAtLeast(0)
+                                                                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
+                                                                val cycleCal = (moveInCal.clone() as Calendar).apply {
+                                                                    add(Calendar.MONTH, pIdx)
+                                                                }
+                                                                val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
+                                                                val dateFormat = SimpleDateFormat("d MMM yy", Locale.ENGLISH)
+
+                                                                if (renter.rentCycleType == "MOVE_IN_DATE" && moveInDay > 1) {
+                                                                    val startCal = (cycleCal.clone() as Calendar)
+                                                                    val endCal = (startCal.clone() as Calendar).apply {
+                                                                        add(Calendar.MONTH, 1)
+                                                                    }
+                                                                    "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                                                                } else {
+                                                                    val startCal = (cycleCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+                                                                    val endCal = (startCal.clone() as Calendar).apply {
+                                                                        add(Calendar.MONTH, 1)
+                                                                        set(Calendar.DAY_OF_MONTH, 1)
+                                                                    }
+                                                                    "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                                                                }
                                                             }
                                                         }
                                                         Text(
                                                             text = periodRangeText,
                                                             fontSize = 11.sp,
-                                                            color = Color(0xFF64748B)
+                                                            color = Color(0xFF64748B),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
+                                                        if (payment.remarks.isNotBlank()) {
+                                                            Text(
+                                                                text = "Note: ${payment.remarks}",
+                                                                fontSize = 11.sp,
+                                                                color = Color(0xFF64748B),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 Row(
@@ -847,8 +991,20 @@ fun RenterHistoryDialog(
                             fontSize = 18.sp,
                             color = Slate900
                         )
-                        IconButton(onClick = { showPersonalInfoPopup = false }) {
-                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    showPersonalInfoPopup = false
+                                    onDismiss()
+                                    onEditTenant(renter)
+                                },
+                                modifier = Modifier.testTag("popup_edit_tenant_icon_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit Details", tint = AccentBlue)
+                            }
+                            IconButton(onClick = { showPersonalInfoPopup = false }) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                            }
                         }
                     }
 
@@ -947,20 +1103,101 @@ fun RenterHistoryDialog(
                                 )
 
                                 if (renter.familyAadharPhotoUri != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(120.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(8.dp))
-                                    ) {
-                                        AsyncImage(
-                                            model = renter.familyAadharPhotoUri,
-                                            contentDescription = "Aadhar Card Photo",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val isPdfDoc = FileCompressionUtils.isPdf(context, renter.familyAadharPhotoUri)
+                                    if (isPdfDoc) {
+                                        Card(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { fullscreenImageUri = renter.familyAadharPhotoUri },
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(16.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PictureAsPdf,
+                                                        contentDescription = "PDF",
+                                                        tint = Color(0xFFDC2626),
+                                                        modifier = Modifier.size(32.dp)
+                                                    )
+                                                    Column {
+                                                        Text(
+                                                            text = "Aadhaar Card (PDF Document)",
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF991B1B)
+                                                        )
+                                                        Text(
+                                                            text = "Size < 500 KB • Stored in Cloud Storage",
+                                                            fontSize = 11.sp,
+                                                            color = Color(0xFFB91C1C)
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    color = Color(0xFFDC2626),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "View PDF",
+                                                        color = Color.White,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Card(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(150.dp)
+                                                .clickable { fullscreenImageUri = renter.familyAadharPhotoUri },
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF334155))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                AsyncImage(
+                                                    model = renter.familyAadharPhotoUri,
+                                                    contentDescription = "Aadhar Card Photo",
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(6.dp),
+                                                    contentScale = ContentScale.Fit
+                                                )
+                                                Surface(
+                                                    color = Color.Black.copy(alpha = 0.65f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "🔍 Tap to view full screen",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -971,6 +1208,50 @@ fun RenterHistoryDialog(
                                     Text(text = renter.roommatesInfo, fontSize = 13.sp, color = Slate900)
                                 }
                             }
+                        }
+                    }
+
+                    // Permanent Address Details (Single Box Method: vill - a, po - b, ps - c, dist - d, state - f, pincode - 123456)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Slate50),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = "Permanent Address / पता", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                Icon(imageVector = Icons.Default.LocationOn, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                            }
+
+                            val addressParts = mutableListOf<String>()
+                            if (renter.villageStreet.isNotBlank()) addressParts.add("vill - ${renter.villageStreet}")
+                            if (renter.postOffice.isNotBlank()) addressParts.add("po - ${renter.postOffice}")
+                            if (renter.policeStation.isNotBlank()) addressParts.add("ps - ${renter.policeStation}")
+                            if (renter.district.isNotBlank()) addressParts.add("dist. - ${renter.district}")
+                            if (renter.stateName.isNotBlank()) addressParts.add("state - ${renter.stateName}")
+                            if (renter.pincode.isNotBlank()) addressParts.add("pincode - ${renter.pincode}")
+
+                            val formattedAddress = if (addressParts.isNotEmpty()) {
+                                addressParts.joinToString(", ")
+                            } else {
+                                "Address not provided"
+                            }
+
+                            Text(
+                                text = formattedAddress,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (addressParts.isNotEmpty()) Slate900 else Color(0xFF64748B),
+                                lineHeight = 18.sp
+                            )
                         }
                     }
 
@@ -1008,6 +1289,28 @@ fun RenterHistoryDialog(
                     }
 
                     HorizontalDivider()
+
+                    // Edit Tenant Info Button
+                    Button(
+                        onClick = {
+                            showPersonalInfoPopup = false
+                            onDismiss()
+                            onEditTenant(renter)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_tenant_info_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                    ) {
+                        Icon(imageVector = Icons.Default.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Edit Information / जानकारी बदलें",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
 
                     // Remove / Delete Tenant Red Option
                     OutlinedButton(
@@ -1166,6 +1469,14 @@ fun RenterHistoryDialog(
                     Text("Cancel", color = Slate700)
                 }
             }
+        )
+    }
+
+    fullscreenImageUri?.let { previewUri ->
+        FullscreenImageViewerDialog(
+            imageModel = previewUri,
+            title = "Aadhar / Document View",
+            onDismiss = { fullscreenImageUri = null }
         )
     }
 }

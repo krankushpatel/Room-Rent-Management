@@ -209,7 +209,7 @@ object RentBillingUtils {
         }
     }
 
-    private fun parseMonthYear(monthYearStr: String): Calendar? {
+    fun parseMonthYear(monthYearStr: String): Calendar? {
         val formats = listOf("MMMM yyyy", "MMM yyyy", "yyyy-MM", "MM/yyyy")
         for (fmt in formats) {
             try {
@@ -221,6 +221,29 @@ object RentBillingUtils {
             } catch (_: Exception) {}
         }
         return null
+    }
+
+    /**
+     * Calculates the effective timestamp for a bill based on its billing cycle/month.
+     */
+    fun getBillEffectiveTimestamp(bill: BillEntity, renter: RenterEntity): Long {
+        val parsedCal = parseMonthYear(bill.billMonthYear)
+        if (parsedCal != null) {
+            val moveInCal = parseDate(renter.moveInDate)
+            val moveInDay = if (renter.rentCycleType == "MOVE_IN_DATE") {
+                moveInCal.get(Calendar.DAY_OF_MONTH)
+            } else {
+                1
+            }
+            val maxDays = parsedCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+            parsedCal.set(Calendar.DAY_OF_MONTH, moveInDay.coerceAtMost(maxDays))
+            parsedCal.set(Calendar.HOUR_OF_DAY, 0)
+            parsedCal.set(Calendar.MINUTE, 0)
+            parsedCal.set(Calendar.SECOND, 0)
+            parsedCal.set(Calendar.MILLISECOND, 0)
+            return parsedCal.timeInMillis
+        }
+        return bill.createdDate
     }
 
     /**
@@ -249,5 +272,36 @@ object RentBillingUtils {
         // If no previous bill exists, use move-in month/year
         val moveInCal = parseDate(renter.moveInDate)
         return monthYearFormat.format(moveInCal.time)
+    }
+
+    /**
+     * Checks if the renter has completed a full month cycle (e.g. 1 month elapsed since move-in
+     * or cycle date arrived for the current period).
+     */
+    fun isMonthCycleCompleted(renter: RenterEntity, bills: List<BillEntity>): Boolean {
+        if (renter.status != "ACTIVE") return false
+        val now = Calendar.getInstance()
+        val currentYear = now.get(Calendar.YEAR)
+        val currentMonth = now.get(Calendar.MONTH)
+        val currentDay = now.get(Calendar.DAY_OF_MONTH)
+
+        val moveInCal = parseDate(renter.moveInDate)
+        val moveInYear = moveInCal.get(Calendar.YEAR)
+        val moveInMonth = moveInCal.get(Calendar.MONTH)
+        val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
+
+        if (moveInCal.after(now)) return false
+
+        val monthsDiff = (currentYear - moveInYear) * 12 + (currentMonth - moveInMonth)
+
+        if (renter.rentCycleType == "MOVE_IN_DATE") {
+            if (monthsDiff > 1) return true
+            if (monthsDiff == 1 && currentDay >= moveInDay) return true
+            return false
+        } else {
+            // Option A: 1st of every month
+            if (monthsDiff >= 1) return true
+            return false
+        }
     }
 }

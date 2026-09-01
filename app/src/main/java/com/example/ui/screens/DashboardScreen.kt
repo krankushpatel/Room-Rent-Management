@@ -39,7 +39,9 @@ fun DashboardScreen(
     onAddRenterClick: () -> Unit,
     onRenterCollectClick: (RenterEntity) -> Unit,
     onRenterHistoryClick: (RenterEntity) -> Unit,
-    onProfileIconClick: () -> Unit
+    onProfileIconClick: () -> Unit,
+    notificationCount: Int = 0,
+    onNotificationClick: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -55,10 +57,12 @@ fun DashboardScreen(
         }
     }
 
+    val colors = AppTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF7F2))
+            .background(colors.background)
             .testTag("dashboard_screen")
     ) {
         // Header
@@ -66,7 +70,9 @@ fun DashboardScreen(
             landlordName = landlordName,
             landlordPhotoUrl = landlordPhotoUrl,
             selectedLanguage = selectedLanguage,
-            onProfileIconClick = onProfileIconClick
+            notificationCount = notificationCount,
+            onProfileIconClick = onProfileIconClick,
+            onNotificationClick = onNotificationClick
         )
 
         LazyColumn(
@@ -94,9 +100,9 @@ fun DashboardScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                text = "Search room / renter...",
+                                text = if (selectedLanguage == "HI") "कमरा / किरायेदार खोजें..." else "Search room / renter...",
                                 fontSize = 15.sp,
-                                color = Color(0xFF94A3B8),
+                                color = colors.textMuted,
                                 fontWeight = FontWeight.Medium
                             )
                         },
@@ -104,7 +110,7 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = "Search",
-                                tint = Color(0xFF64748B),
+                                tint = colors.textMuted,
                                 modifier = Modifier.size(22.dp)
                             )
                         },
@@ -114,7 +120,7 @@ fun DashboardScreen(
                                     Icon(
                                         imageVector = Icons.Default.Clear,
                                         contentDescription = "Clear search",
-                                        tint = Color(0xFF64748B)
+                                        tint = colors.textMuted
                                     )
                                 }
                             }
@@ -124,14 +130,14 @@ fun DashboardScreen(
                             .testTag("search_renters_input"),
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White,
-                            focusedBorderColor = Color(0xFF94A3B8),
-                            unfocusedBorderColor = Color(0xFFCBD5E1),
-                            focusedTextColor = Color(0xFF0F172A),
-                            unfocusedTextColor = Color(0xFF0F172A)
+                            focusedContainerColor = colors.surfaceCard,
+                            unfocusedContainerColor = colors.surfaceCard,
+                            focusedBorderColor = colors.accentTeal,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
                         ),
-                        textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF0F172A), fontWeight = FontWeight.Medium),
+                        textStyle = androidx.compose.ui.text.TextStyle(color = colors.textPrimary, fontWeight = FontWeight.Medium),
                         singleLine = true
                     )
                 }
@@ -149,7 +155,7 @@ fun DashboardScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = if (searchQuery.isNotBlank()) "No renters found" else "No active renters yet",
-                                color = Color(0xFF64748B),
+                                color = colors.textMuted,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )

@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -13,14 +15,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.text.TextStyle
 import com.example.data.model.RoomEntity
 import com.example.ui.theme.AccentBlue
+import com.example.ui.theme.RentDueRed
 import com.example.ui.theme.RentPaidGreen
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate800
@@ -42,17 +45,26 @@ private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
 
 @Composable
 fun AddRoomDialog(
+    roomToEdit: RoomEntity? = null,
     existingRooms: List<RoomEntity> = emptyList(),
     onDismiss: () -> Unit,
-    onSaveRoom: (roomNumber: String, floor: String, rent: Double, water: Double, electricityRate: Double) -> Unit
+    onSaveRoom: (roomNumber: String, floor: String, rent: Double, water: Double, electricityRate: Double) -> Unit,
+    onDeleteRoom: ((RoomEntity) -> Unit)? = null
 ) {
-    var roomNumber by remember { mutableStateOf("") }
-    var floor by remember { mutableStateOf("1st Floor") }
-    var rentText by remember { mutableStateOf("5000") }
-    var waterText by remember { mutableStateOf("0") }
-    var electricityRateText by remember { mutableStateOf("8") }
+    var roomNumber by remember(roomToEdit) { mutableStateOf(roomToEdit?.roomNumber ?: "") }
+    var floor by remember(roomToEdit) { mutableStateOf(roomToEdit?.floor ?: "1st Floor") }
+    var rentText by remember(roomToEdit) {
+        mutableStateOf(roomToEdit?.defaultMonthlyRent?.let { if (it == 0.0) "" else "%.0f".format(it) } ?: "5000")
+    }
+    var waterText by remember(roomToEdit) {
+        mutableStateOf(roomToEdit?.defaultWaterBill?.let { "%.0f".format(it) } ?: "0")
+    }
+    var electricityRateText by remember(roomToEdit) {
+        mutableStateOf(roomToEdit?.electricityUnitRate?.let { "%.0f".format(it) } ?: "8")
+    }
 
     var errorMessage by remember { mutableStateOf("") }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -76,8 +88,17 @@ fun AddRoomDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.HomeWork, contentDescription = null, tint = Color.White)
-                            Text("Add New Room", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = if (roomToEdit != null) Icons.Default.Edit else Icons.Default.HomeWork,
+                                contentDescription = null,
+                                tint = Color.White
+                            )
+                            Text(
+                                text = if (roomToEdit != null) "Edit Room Details" else "Add New Room",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         IconButton(onClick = onDismiss) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White)
@@ -182,7 +203,11 @@ fun AddRoomDialog(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
                             Text("Cancel", color = Slate800)
                         }
                         Button(
@@ -193,7 +218,10 @@ fun AddRoomDialog(
                                     errorMessage = "Please enter room number / title"
                                     return@Button
                                 }
-                                val isDuplicate = existingRooms.any { it.roomNumber.trim().equals(trimmedRoom, ignoreCase = true) }
+                                val isDuplicate = existingRooms.any {
+                                    it.id != (roomToEdit?.id ?: -1) &&
+                                    it.roomNumber.trim().equals(trimmedRoom, ignoreCase = true)
+                                }
                                 if (isDuplicate) {
                                     errorMessage = "Room '$trimmedRoom' already exists! Please enter a unique room number."
                                     return@Button
@@ -210,11 +238,76 @@ fun AddRoomDialog(
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
                         ) {
-                            Text(if (errorMessage == "SAVING") "Adding..." else "Add Room", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (errorMessage == "SAVING") "Saving..." else if (roomToEdit != null) "Update Room" else "Add Room",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Delete Room Option (Clean UI at the bottom)
+                    if (roomToEdit != null && onDeleteRoom != null) {
+                        HorizontalDivider(
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        OutlinedButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RentDueRed),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Room",
+                                tint = RentDueRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Delete Room", color = RentDueRed, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirmDialog && roomToEdit != null && onDeleteRoom != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            title = {
+                Text(
+                    text = "Delete Room '${roomToEdit.roomNumber}'?",
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete this room? This action cannot be undone.",
+                    color = Slate700,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteRoom(roomToEdit)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RentDueRed)
+                ) {
+                    Text("Yes, Delete Room", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text("Cancel", color = Slate800)
+                }
+            }
+        )
     }
 }
