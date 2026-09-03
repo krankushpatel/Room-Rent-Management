@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import android.util.Log
 import com.example.data.dao.RentDao
 import com.example.data.model.BillEntity
@@ -8,6 +9,7 @@ import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
+import com.example.util.FileCompressionUtils
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
@@ -21,7 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 class FirestoreSyncRepository(
-    private val rentDao: RentDao
+    private val rentDao: RentDao,
+    private val context: Context? = null
 ) {
     private val db: FirebaseFirestore? by lazy {
         try {
@@ -329,13 +332,21 @@ class FirestoreSyncRepository(
     }
 
     private fun parseRenterFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): RenterEntity {
+        val rawPhoto = doc.getString("photoUri")
+        val rawAadhar = doc.getString("familyAadharPhotoUri")
+        val rawMeter = doc.getString("meterPhotoUri")
+
+        val localPhoto = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawPhoto, "renter_${validId}_photo") ?: rawPhoto
+        val localAadhar = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawAadhar, "renter_${validId}_aadhar") ?: rawAadhar
+        val localMeter = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawMeter, "renter_${validId}_meter") ?: rawMeter
+
         return RenterEntity(
             id = validId,
             fullName = doc.getString("fullName") ?: "",
             mobileNumber = doc.getString("mobileNumber") ?: "",
             emergencyContact = doc.getString("emergencyContact"),
-            photoUri = doc.getString("photoUri"),
-            meterPhotoUri = doc.getString("meterPhotoUri"),
+            photoUri = localPhoto,
+            meterPhotoUri = localMeter,
             roomId = doc.getLong("roomId")?.toInt(),
             roomNumber = doc.getString("roomNumber") ?: "",
             monthlyRent = doc.getDouble("monthlyRent") ?: 0.0,
@@ -351,7 +362,7 @@ class FirestoreSyncRepository(
             isUtilitiesEnabled = doc.getBoolean("isUtilitiesEnabled") ?: true,
             tenantCategory = doc.getString("tenantCategory") ?: "FAMILY",
             familyAadharNumber = doc.getString("familyAadharNumber"),
-            familyAadharPhotoUri = doc.getString("familyAadharPhotoUri"),
+            familyAadharPhotoUri = localAadhar,
             villageStreet = doc.getString("villageStreet") ?: "",
             postOffice = doc.getString("postOffice") ?: "",
             policeStation = doc.getString("policeStation") ?: "",
@@ -476,13 +487,17 @@ class FirestoreSyncRepository(
 
     fun pushRenter(renter: RenterEntity) {
         val userId = currentUserId ?: return
+        val photoUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.photoUri) ?: renter.photoUri
+        val aadharUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharPhotoUri) ?: renter.familyAadharPhotoUri
+        val meterUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.meterPhotoUri) ?: renter.meterPhotoUri
+
         val map = mapOf(
             "id" to renter.id,
             "fullName" to renter.fullName,
             "mobileNumber" to renter.mobileNumber,
             "emergencyContact" to renter.emergencyContact,
-            "photoUri" to renter.photoUri,
-            "meterPhotoUri" to renter.meterPhotoUri,
+            "photoUri" to photoUrl,
+            "meterPhotoUri" to meterUrl,
             "roomId" to renter.roomId,
             "roomNumber" to renter.roomNumber,
             "monthlyRent" to renter.monthlyRent,
@@ -498,7 +513,7 @@ class FirestoreSyncRepository(
             "isUtilitiesEnabled" to renter.isUtilitiesEnabled,
             "tenantCategory" to renter.tenantCategory,
             "familyAadharNumber" to renter.familyAadharNumber,
-            "familyAadharPhotoUri" to renter.familyAadharPhotoUri,
+            "familyAadharPhotoUri" to aadharUrl,
             "villageStreet" to renter.villageStreet,
             "postOffice" to renter.postOffice,
             "policeStation" to renter.policeStation,
@@ -657,9 +672,10 @@ class FirestoreSyncRepository(
 
     fun pushOwnerProfile(ownerName: String, ownerPhotoUrl: String = "", email: String = "", targetUserId: String? = null) {
         val userId = targetUserId ?: currentUserId ?: return
+        val encodedPhoto = FileCompressionUtils.uriToBase64DataUrl(context, ownerPhotoUrl) ?: ownerPhotoUrl
         val map = mutableMapOf<String, Any>(
             "ownerName" to ownerName,
-            "ownerPhoto" to ownerPhotoUrl,
+            "ownerPhoto" to encodedPhoto,
             "lastUpdated" to System.currentTimeMillis()
         )
         if (email.isNotBlank()) {
@@ -712,13 +728,17 @@ class FirestoreSyncRepository(
     }
 
     private fun pushRenterWithUser(renter: RenterEntity, userId: String) {
+        val photoUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.photoUri) ?: renter.photoUri
+        val aadharUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharPhotoUri) ?: renter.familyAadharPhotoUri
+        val meterUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.meterPhotoUri) ?: renter.meterPhotoUri
+
         val map = mapOf(
             "id" to renter.id,
             "fullName" to renter.fullName,
             "mobileNumber" to renter.mobileNumber,
             "emergencyContact" to renter.emergencyContact,
-            "photoUri" to renter.photoUri,
-            "meterPhotoUri" to renter.meterPhotoUri,
+            "photoUri" to photoUrl,
+            "meterPhotoUri" to meterUrl,
             "roomId" to renter.roomId,
             "roomNumber" to renter.roomNumber,
             "monthlyRent" to renter.monthlyRent,
@@ -734,7 +754,7 @@ class FirestoreSyncRepository(
             "isUtilitiesEnabled" to renter.isUtilitiesEnabled,
             "tenantCategory" to renter.tenantCategory,
             "familyAadharNumber" to renter.familyAadharNumber,
-            "familyAadharPhotoUri" to renter.familyAadharPhotoUri,
+            "familyAadharPhotoUri" to aadharUrl,
             "villageStreet" to renter.villageStreet,
             "postOffice" to renter.postOffice,
             "policeStation" to renter.policeStation,

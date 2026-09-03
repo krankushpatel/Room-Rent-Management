@@ -40,17 +40,17 @@ fun LedgerOverviewCards(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // UNIFIED MAIN KPI CARD WITH COLLECTION GAUGE
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("unified_kpi_card"),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -72,8 +72,8 @@ fun LedgerOverviewCards(
                             }
                         )
                     )
-                    .border(1.dp, colors.border, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 18.dp)
+                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 // Subtle FinTech Background Wallet / Cash Icon
                 Icon(
@@ -150,18 +150,19 @@ fun LedgerOverviewCards(
         // QUICK ACTION BUTTONS ROW (₹ रेंट जमा करें  |  + नया बिल जोड़ें)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Collect Rent (₹ रेंट जमा करें) - Green Pill Button
             Button(
                 onClick = onCollectPaymentClick,
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .height(46.dp)
                     .testTag("collect_payment_button"),
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(23.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -170,7 +171,7 @@ fun LedgerOverviewCards(
                     // Circle icon with ₹ symbol
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
@@ -179,15 +180,15 @@ fun LedgerOverviewCards(
                             text = "₹",
                             color = Color.White,
                             fontWeight = FontWeight.Black,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Collect Rent",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
                     )
                 }
             }
@@ -197,11 +198,12 @@ fun LedgerOverviewCards(
                 onClick = onAddBillClick,
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .height(46.dp)
                     .testTag("add_new_bill_button"),
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(23.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

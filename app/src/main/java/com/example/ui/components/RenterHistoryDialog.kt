@@ -79,6 +79,7 @@ fun RenterHistoryDialog(
     var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
     var showDepositRefundDialog by remember { mutableStateOf(false) }
     var fullscreenImageUri by remember { mutableStateOf<String?>(null) }
+    var fullscreenImageTitle by remember { mutableStateOf("Aadhar / Document View") }
 
     val sortedBills = remember(bills) {
         bills.sortedWith(
@@ -1205,7 +1206,91 @@ fun RenterHistoryDialog(
                                 if (renter.roommatesInfo.isNullOrBlank()) {
                                     Text(text = "Roommates: Roommate details verified", fontSize = 13.sp, color = Slate900)
                                 } else {
-                                    Text(text = renter.roommatesInfo, fontSize = 13.sp, color = Slate900)
+                                    val roommateLines = renter.roommatesInfo.split("\n")
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        roommateLines.forEach { line ->
+                                            val name = line.substringAfter(": ", "").substringBefore(" | ").trim().ifBlank { line }
+                                            val aadhar = if (line.contains(" | Photo: ")) {
+                                                line.substringAfter("Aadhar: ", "").substringBefore(" | Photo: ").trim()
+                                            } else {
+                                                line.substringAfter("Aadhar: ", "").trim()
+                                            }
+                                            val photoUri = if (line.contains(" | Photo: ")) {
+                                                line.substringAfter(" | Photo: ").trim().ifBlank { null }
+                                            } else null
+
+                                            Card(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(text = name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                                        if (aadhar.isNotBlank()) {
+                                                            Text(text = "Aadhaar: $aadhar", fontSize = 11.sp, color = Color(0xFF64748B))
+                                                        }
+                                                    }
+
+                                                    if (!photoUri.isNullOrBlank()) {
+                                                        val isPdf = FileCompressionUtils.isPdf(context, photoUri)
+                                                        if (isPdf) {
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .clickable {
+                                                                        fullscreenImageUri = photoUri
+                                                                        fullscreenImageTitle = "$name - Aadhaar PDF"
+                                                                    },
+                                                                color = Color(0xFFFEF2F2),
+                                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                shape = RoundedCornerShape(6.dp)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.PictureAsPdf,
+                                                                        contentDescription = "PDF",
+                                                                        tint = Color(0xFFDC2626),
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                    Text(text = "View PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF991B1B))
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(40.dp)
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(6.dp))
+                                                                    .clickable {
+                                                                        fullscreenImageUri = photoUri
+                                                                        fullscreenImageTitle = "$name - Aadhaar Photo"
+                                                                    }
+                                                            ) {
+                                                                AsyncImage(
+                                                                    model = photoUri,
+                                                                    contentDescription = "Aadhaar Photo",
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Crop
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1475,7 +1560,7 @@ fun RenterHistoryDialog(
     fullscreenImageUri?.let { previewUri ->
         FullscreenImageViewerDialog(
             imageModel = previewUri,
-            title = "Aadhar / Document View",
+            title = fullscreenImageTitle,
             onDismiss = { fullscreenImageUri = null }
         )
     }

@@ -70,7 +70,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val db = AppDatabase.getDatabase(application)
         repository = RentRepository(db.rentDao())
-        firestoreSync = FirestoreSyncRepository(db.rentDao())
+        firestoreSync = FirestoreSyncRepository(db.rentDao(), application)
 
         isSyncing = firestoreSync.isSyncing
         lastSyncStatus = firestoreSync.lastSyncStatus

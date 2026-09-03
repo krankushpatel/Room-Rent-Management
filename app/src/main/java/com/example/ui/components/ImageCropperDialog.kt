@@ -8,7 +8,9 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.util.Base64
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -513,14 +515,17 @@ fun FullscreenImageViewerDialog(
 
     val context = LocalContext.current
     val modelStr = imageModel.toString()
-    val isPdf = remember(modelStr) { FileCompressionUtils.isPdf(context, modelStr) }
+    val isInitiallyPdf = remember(modelStr) { FileCompressionUtils.isPdf(context, modelStr) }
+    var isPdf by remember(modelStr) { mutableStateOf(isInitiallyPdf) }
+    var displayableModel by remember(imageModel) { mutableStateOf<Any?>(imageModel) }
 
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
     var pdfBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isLoadingPdf by remember { mutableStateOf(isPdf) }
+    var isLoadingPdf by remember { mutableStateOf(isInitiallyPdf) }
     var pdfError by remember { mutableStateOf<String?>(null) }
+    var resolvedPdfFile by remember { mutableStateOf<File?>(null) }
 
     // Load PDF if it is a PDF document
     LaunchedEffect(modelStr, isPdf) {
@@ -548,41 +553,87 @@ fun FullscreenImageViewerDialog(
                             }
                             temp
                         }
+                        modelStr.startsWith("data:") -> {
+                            val temp = File(context.cacheDir, "preview_${System.currentTimeMillis()}.pdf")
+                            val base64Payload = if (modelStr.contains("base64,")) {
+                                modelStr.substringAfter("base64,")
+                            } else {
+                                modelStr
+                            }
+                            val decoded = Base64.decode(base64Payload, Base64.DEFAULT)
+                            FileOutputStream(temp).use { fos ->
+                                fos.write(decoded)
+                                fos.flush()
+                            }
+                            temp
+                        }
+                        modelStr.startsWith("file://") -> {
+                            File(Uri.parse(modelStr).path ?: "")
+                        }
                         else -> {
-                            val uri = Uri.parse(modelStr)
-                            val path = uri.path ?: modelStr
-                            File(path)
+                            File(modelStr)
                         }
                     }
 
+                    resolvedPdfFile = localPdfFile
+
                     if (localPdfFile.exists() && localPdfFile.length() > 0) {
+                        // Check if file is actually an image (JPEG / PNG / WebP)
+                        val header = ByteArray(4)
+                        localPdfFile.inputStream().use { it.read(header) }
+                        val isPdfMagic = header[0] == 0x25.toByte() &&
+                                header[1] == 0x50.toByte() &&
+                                header[2] == 0x44.toByte() &&
+                                header[3] == 0x46.toByte()
+
+                        if (!isPdfMagic) {
+                            // File is actually an image! Fallback seamlessly to AsyncImage
+                            withContext(Dispatchers.Main) {
+                                displayableModel = localPdfFile
+                                isPdf = false
+                                isLoadingPdf = false
+                            }
+                            return@withContext
+                        }
+
                         val pfd = ParcelFileDescriptor.open(localPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
                         val renderer = PdfRenderer(pfd)
                         if (renderer.pageCount > 0) {
                             val page = renderer.openPage(0)
-                            // Render at 2x resolution for super crisp readability of numbers & text
-                            val renderWidth = (page.width * 2).coerceAtLeast(1200)
-                            val renderHeight = (page.height * 2).coerceAtLeast(1600)
+                            // Render at crisp 2x resolution for clear readability of numbers & text
+                            val renderWidth = (page.width * 2).coerceIn(1080, 2400)
+                            val renderHeight = (page.height * 2).coerceIn(1440, 3200)
                             val bmp = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(android.graphics.Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             page.close()
                             renderer.close()
                             pfd.close()
-                            pdfBitmap = bmp
+                            withContext(Dispatchers.Main) {
+                                pdfBitmap = bmp
+                            }
                         } else {
                             renderer.close()
                             pfd.close()
-                            pdfError = "Empty PDF document"
+                            withContext(Dispatchers.Main) {
+                                pdfError = "Empty PDF document"
+                            }
                         }
                     } else {
-                        pdfError = "Could not locate PDF file"
+                        withContext(Dispatchers.Main) {
+                            pdfError = "Could not locate PDF file"
+                        }
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
-                    pdfError = "Error reading PDF: ${e.localizedMessage}"
+                    // Fallback to image rendering in case it was an image
+                    withContext(Dispatchers.Main) {
+                        isPdf = false
+                    }
                 } finally {
-                    isLoadingPdf = false
+                    withContext(Dispatchers.Main) {
+                        isLoadingPdf = false
+                    }
                 }
             }
         }
@@ -637,8 +688,17 @@ fun FullscreenImageViewerDialog(
                         if (isPdf) {
                             IconButton(onClick = {
                                 try {
+                                    val fileToShare = resolvedPdfFile
+                                    val uri = if (modelStr.startsWith("http://") || modelStr.startsWith("https://")) {
+                                        Uri.parse(modelStr)
+                                    } else if (fileToShare != null && fileToShare.exists()) {
+                                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fileToShare)
+                                    } else if (modelStr.startsWith("content://")) {
+                                        Uri.parse(modelStr)
+                                    } else {
+                                        Uri.parse(modelStr)
+                                    }
                                     val intent = Intent(Intent.ACTION_VIEW).apply {
-                                        val uri = if (modelStr.startsWith("http")) Uri.parse(modelStr) else Uri.parse(modelStr)
                                         setDataAndType(uri, "application/pdf")
                                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
                                     }
@@ -724,8 +784,8 @@ fun FullscreenImageViewerDialog(
                             }
                         }
                     } else {
-                        coil.compose.AsyncImage(
-                            model = imageModel,
+                        coil.compose.SubcomposeAsyncImage(
+                            model = displayableModel,
                             contentDescription = "Full Document",
                             modifier = Modifier
                                 .fillMaxSize()
@@ -736,7 +796,32 @@ fun FullscreenImageViewerDialog(
                                     translationX = offset.x,
                                     translationY = offset.y
                                 ),
-                            contentScale = ContentScale.Fit
+                            contentScale = ContentScale.Fit,
+                            loading = {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = Color(0xFF38BDF8))
+                                }
+                            },
+                            error = {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.BrokenImage,
+                                            contentDescription = null,
+                                            tint = Color(0xFF94A3B8),
+                                            modifier = Modifier.size(56.dp)
+                                        )
+                                        Text(
+                                            text = "Unable to load document preview",
+                                            color = Color.White,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
                         )
                     }
                 }

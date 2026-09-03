@@ -45,9 +45,9 @@ fun HeaderComponent(
                     colors = colors.headerGradient
                 )
             )
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Top Bar: Profile Avatar | ROOM RENT MANAGER | Notification Bell
+        // Top Bar: Profile Avatar | Hello, Landlord! + Date | Notification Bell
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -56,7 +56,7 @@ fun HeaderComponent(
             // Profile Avatar (Clicking opens navigation drawer)
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFFEF08A))
                     .border(2.dp, if (colors.isDark) Color(0xFF38BDF8) else Color.White, CircleShape)
@@ -65,25 +65,38 @@ fun HeaderComponent(
             ) {
                 Text(
                     text = getAvatarEmoji(landlordPhotoUrl),
-                    fontSize = 24.sp
+                    fontSize = 22.sp
                 )
             }
 
-            // Title: ROOM RENT MANAGER
-            Text(
-                text = "ROOM RENT MANAGER",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = colors.headerText,
-                letterSpacing = 0.5.sp
-            )
+            // Center Column: Hello, Ankush! & Date below
+            val displayName = landlordName.ifBlank { "Ankush" }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "Hello, $displayName!",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.headerText
+                )
+                Text(
+                    text = formattedEnglishDate,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.headerSubtext
+                )
+            }
 
             // Notification Bell with Badge
             Box(contentAlignment = Alignment.TopEnd) {
                 IconButton(
                     onClick = onNotificationClick,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(if (colors.isDark) colors.surfaceVariant else Color.White.copy(alpha = 0.8f))
                         .testTag("notification_bell_button")
@@ -92,7 +105,7 @@ fun HeaderComponent(
                         imageVector = Icons.Default.NotificationsNone,
                         contentDescription = "Notifications",
                         tint = colors.headerText,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -100,7 +113,7 @@ fun HeaderComponent(
                     Box(
                         modifier = Modifier
                             .offset(x = (-2).dp, y = (2).dp)
-                            .size(18.dp)
+                            .size(16.dp)
                             .background(Color(0xFFEF4444), CircleShape)
                             .border(1.5.dp, Color.White, CircleShape),
                         contentAlignment = Alignment.Center
@@ -108,35 +121,12 @@ fun HeaderComponent(
                         Text(
                             text = if (notificationCount > 9) "9+" else notificationCount.toString(),
                             color = Color.White,
-                            fontSize = 9.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Greeting Section: Namaste / Welcome, Landlord! & Date
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            val greeting = if (selectedLanguage == "HI") "नमस्ते, $landlordName!" else "Namaste, $landlordName!"
-            Text(
-                text = greeting,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Black,
-                color = colors.headerText
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = formattedEnglishDate,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.headerSubtext
-            )
         }
     }
 }

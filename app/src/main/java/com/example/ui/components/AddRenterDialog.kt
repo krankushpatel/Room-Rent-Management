@@ -133,9 +133,16 @@ fun AddRenterDialog(
             val lines = renterToEdit.roommatesInfo.split("\n")
             val list = lines.mapNotNull { line ->
                 val namePart = line.substringAfter(": ", "").substringBefore(" | ").trim()
-                val aadharPart = line.substringAfter("Aadhar: ", "").trim()
+                val aadharPart = if (line.contains(" | Photo: ")) {
+                    line.substringAfter("Aadhar: ", "").substringBefore(" | Photo: ").trim()
+                } else {
+                    line.substringAfter("Aadhar: ", "").trim()
+                }
+                val photoPart = if (line.contains(" | Photo: ")) {
+                    line.substringAfter(" | Photo: ").trim().ifBlank { null }
+                } else null
                 if (namePart.isNotBlank()) {
-                    RoommateState(name = namePart, aadharNumber = aadharPart)
+                    RoommateState(name = namePart, aadharNumber = aadharPart, aadharPhotoUri = photoPart)
                 } else null
             }
             if (list.isNotEmpty()) list else listOf(RoommateState())
@@ -1709,7 +1716,8 @@ fun AddRenterDialog(
 
                                         val roommatesSummary = if (tenantCategory == "Bachelor") {
                                             roommates.mapIndexed { idx, rm ->
-                                                "Roommate ${idx + 1}: ${rm.name.ifBlank { "N/A" }} | Aadhar: ${rm.aadharNumber}"
+                                                val photoSuffix = if (!rm.aadharPhotoUri.isNullOrBlank()) " | Photo: ${rm.aadharPhotoUri}" else ""
+                                                "Roommate ${idx + 1}: ${rm.name.ifBlank { "N/A" }} | Aadhar: ${rm.aadharNumber}$photoSuffix"
                                             }.joinToString("\n")
                                         } else null
 

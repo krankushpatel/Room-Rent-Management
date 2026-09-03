@@ -7,10 +7,12 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.media.ExifInterface
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import kotlin.math.max
@@ -22,22 +24,155 @@ object FileCompressionUtils {
     const val TARGET_IMAGE_SIZE_BYTES = 420 * 1024 // Target ~400 KB for safety margin
 
     /**
+     * Converts a local file or content URI to a compact Base64 Data URL
+     * for direct, 100% free storage inside Cloud Firestore.
+     */
+    fun uriToBase64DataUrl(context: Context?, uriString: String?): String? {
+        if (uriString.isNullOrBlank() || context == null) return uriString
+        if (uriString.startsWith("data:") || uriString.startsWith("http://") || uriString.startsWith("https://")) {
+            return uriString
+        }
+
+        return try {
+            val uri = Uri.parse(uriString)
+            val isPdfDoc = isPdf(context, uriString)
+            val bytes = if (uri.scheme == "file" && uri.path != null) {
+                val file = File(uri.path!!)
+                if (!file.exists()) return uriString
+                FileInputStream(file).use { it.readBytes() }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+
+            if (bytes == null || bytes.isEmpty()) return uriString
+
+            val mimeType = if (isPdfDoc) "application/pdf" else "image/jpeg"
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            "data:$mimeType;base64,$base64"
+        } catch (e: Exception) {
+            e.printStackTrace()
+            uriString
+        }
+    }
+
+    /**
+     * Decodes a Base64 Data URL (from Firestore) into a local cached file
+     * and returns a local file URI (file://...) so all UI/Viewers work offline seamlessly.
+     */
+    fun base64DataUrlToLocalFileUri(context: Context?, dataUrl: String?, filenamePrefix: String = "doc"): String? {
+        if (dataUrl.isNullOrBlank() || context == null) return dataUrl
+        if (dataUrl.startsWith("file://") || dataUrl.startsWith("content://") || dataUrl.startsWith("http://") || dataUrl.startsWith("https://")) {
+            return dataUrl
+        }
+
+        if (!dataUrl.startsWith("data:") && !dataUrl.contains("base64,")) {
+            return dataUrl
+        }
+
+        return try {
+            val base64Payload = if (dataUrl.contains("base64,")) {
+                dataUrl.substringAfter("base64,")
+            } else {
+                dataUrl
+            }
+
+            val decodedBytes = Base64.decode(base64Payload, Base64.DEFAULT)
+
+            // Strict magic bytes inspection (%PDF = 0x25, 0x50, 0x44, 0x46)
+            val hasPdfMagic = decodedBytes.size >= 4 &&
+                    decodedBytes[0] == 0x25.toByte() &&
+                    decodedBytes[1] == 0x50.toByte() &&
+                    decodedBytes[2] == 0x44.toByte() &&
+                    decodedBytes[3] == 0x46.toByte()
+
+            val isMimePdf = dataUrl.startsWith("data:application/pdf", ignoreCase = true)
+            val isPdfDoc = hasPdfMagic || isMimePdf
+            val extension = if (isPdfDoc) ".pdf" else ".jpg"
+
+            val docsDir = File(context.filesDir, "synced_renter_docs").apply { mkdirs() }
+            val hash = kotlin.math.abs(dataUrl.hashCode())
+            val targetFile = File(docsDir, "${filenamePrefix}_$hash$extension")
+
+            if (!targetFile.exists() || targetFile.length() == 0L) {
+                FileOutputStream(targetFile).use { fos ->
+                    fos.write(decodedBytes)
+                    fos.flush()
+                }
+            }
+
+            Uri.fromFile(targetFile).toString()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            dataUrl
+        }
+    }
+
+    /**
      * Check if a given URI or URL represents a PDF document
      */
     fun isPdf(context: Context?, uriString: String?): Boolean {
         if (uriString.isNullOrBlank()) return false
         val lower = uriString.lowercase()
-        if (lower.endsWith(".pdf") || lower.contains(".pdf?") || lower.contains("/pdf") || lower.contains("application%2fpdf")) {
-            return true
+
+        // 1. Data URLs
+        if (lower.startsWith("data:")) {
+            val mime = lower.substringBefore(";").removePrefix("data:")
+            return mime == "application/pdf"
         }
-        if (uriString.startsWith("content://") && context != null) {
+
+        // 2. Direct byte magic inspection if stream is available (%PDF)
+        if (context != null) {
             try {
-                val mime = context.contentResolver.getType(Uri.parse(uriString))
-                if (mime?.contains("pdf", ignoreCase = true) == true) {
-                    return true
+                val uri = Uri.parse(uriString)
+                val stream = if (uri.scheme == "content" || uri.scheme == "file") {
+                    context.contentResolver.openInputStream(uri)
+                } else if (uri.scheme == null && File(uriString).exists()) {
+                    File(uriString).inputStream()
+                } else null
+
+                stream?.use { input ->
+                    val header = ByteArray(4)
+                    val read = input.read(header)
+                    if (read >= 4) {
+                        // Real PDF magic bytes: %PDF (0x25, 0x50, 0x44, 0x46)
+                        val isPdfMagic = header[0] == 0x25.toByte() &&
+                                header[1] == 0x50.toByte() &&
+                                header[2] == 0x44.toByte() &&
+                                header[3] == 0x46.toByte()
+                        return isPdfMagic
+                    }
                 }
             } catch (_: Exception) {}
         }
+
+        // 3. ContentResolver MIME type
+        if (uriString.startsWith("content://") && context != null) {
+            try {
+                val mime = context.contentResolver.getType(Uri.parse(uriString))
+                if (mime != null) {
+                    return mime.equals("application/pdf", ignoreCase = true)
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 4. Clean file extension check on the path part only
+        val pathPart = uriString.substringBefore("?").substringBefore("#")
+        if (pathPart.endsWith(".pdf", ignoreCase = true)) {
+            // Check local file if accessible to ensure it's not a misnamed image
+            try {
+                val file = if (pathPart.startsWith("file://")) File(Uri.parse(pathPart).path ?: "") else File(pathPart)
+                if (file.exists() && file.length() >= 4) {
+                    val header = ByteArray(4)
+                    file.inputStream().use { it.read(header) }
+                    val isJpeg = header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+                    val isPng = header[0] == 0x89.toByte() && header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+                    if (isJpeg || isPng) return false
+                    return header[0] == 0x25.toByte() && header[1] == 0x50.toByte() && header[2] == 0x44.toByte() && header[3] == 0x46.toByte()
+                }
+            } catch (_: Exception) {}
+            return true
+        }
+
         return false
     }
 
@@ -108,6 +243,13 @@ object FileCompressionUtils {
             } ?: return@withContext Result.failure(Exception("Failed to read selected PDF file"))
 
             val finalSize = outFile.length()
+            if (finalSize > MAX_FILE_SIZE_BYTES) {
+                outFile.delete()
+                val finalKb = finalSize / 1024
+                return@withContext Result.failure(
+                    IllegalArgumentException("PDF size is ${finalKb} KB. Maximum allowed size is 500 KB.")
+                )
+            }
             Result.success(Pair(Uri.fromFile(outFile), finalSize))
         } catch (e: Exception) {
             Result.failure(e)
