@@ -6,14 +6,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Light Colors
-val LightBg = Color(0xFFFAF7F2)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF3EFEA)
-val LightBorder = Color(0xFFE8E2D9)
-val LightBorderSubtle = Color(0xFFF1F5F9)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF475569)
-val LightTextMuted = Color(0xFF64748B)
+val LightBg = Color(0xFFCDE3EA) // User's requested soft background #CDE3EA
+val LightSurface = Color(0xFFDADDDE) // User's requested surface #DADDDE
+val LightSurfaceVariant = Color(0xFFD2D7D9)
+val LightBorder = Color(0xFFB0B7BA) // Matching soft border
+val LightBorderSubtle = Color(0xFFC4CCD0)
+val LightTextPrimary = Color(0xFF1F2937) // Comfortable Dark Slate (No harsh deep blue)
+val LightTextSecondary = Color(0xFF4B5563)
+val LightTextMuted = Color(0xFF6B7280)
 
 // Dark Colors (Comfortable Eye-Safe Slate / Obsidian for night use)
 val DarkBg = Color(0xFF0B0F19)
@@ -44,21 +44,38 @@ val Slate900 = LightTextPrimary
 val Slate800 = Color(0xFF1E293B)
 val Slate700 = Color(0xFF334155)
 val Slate600 = LightTextMuted
-val Slate100 = Color(0xFFF1F5F9)
-val Slate50 = Color(0xFFF8FAFC)
+val Slate100 = Color(0xFFDADDDE) // Soft slate container matching #DADDDE
+val Slate50 = Color(0xFFD2D7D9)
 
-// Ledger Khatabook Dues & Paid Colors (Natural Tones)
-val RentDueRed = Color(0xFFDC2626)
-val RentDueRedBg = Color(0xFFFEF2F2)
-val RentDueRedBorder = Color(0xFFFECACA)
+// Brand Identity Colors (Soft Cornflower Blue #8AAAF4)
+val BrandPrimary = Color(0xFF8AAAF4)
+val BrandAccent = Color(0xFF8AAAF4)
+val BrandLightBg = Color(0xFFE8EEFC)
 
-val RentPaidGreen = Color(0xFF15803D)
-val RentPaidGreenBg = Color(0xFFF0FDF4)
-val RentPaidGreenBorder = Color(0xFFBBF7D0)
+// Financial Status Colors (Traffic Light System)
+// 1. Paid / No Dues: Soft Mint Green background (#DCFCE7) + Deep Green text (#166534)
+val RentPaidGreen = Color(0xFF166534)
+val RentPaidGreenBg = Color(0xFFDCFCE7)
+val RentPaidGreenBorder = Color(0xFF86EFAC)
 
-val AccentBlue = Color(0xFF0F766E)
-val AccentBlueBg = Color(0xFFCCFBF1)
-val GoldAccent = Color(0xFFB45309)
+// 2. Pending / Bakaya: Soft Rose background (#FEE2E2) + Deep Red text (#991B1B)
+val RentDueRed = Color(0xFF991B1B)
+val RentDueRedBg = Color(0xFFFEE2E2)
+val RentDueRedBorder = Color(0xFFFCA5A5)
+
+// 3. Electricity / Power: Warm Amber background (#FEF3C7) + Gold-Orange text (#B45309)
+val PowerAmber = Color(0xFFB45309)
+val PowerAmberBg = Color(0xFFFEF3C7)
+val PowerAmberBorder = Color(0xFFFDE68A)
+
+// 4. Advance Payment: Royal Purple/Indigo background (#EEF2FF) + Purple text (#4338CA)
+val AdvancePurple = Color(0xFF4338CA)
+val AdvancePurpleBg = Color(0xFFEEF2FF)
+val AdvancePurpleBorder = Color(0xFFC7D2FE)
+
+val AccentBlue = BrandAccent
+val AccentBlueBg = BrandLightBg
+val GoldAccent = PowerAmber
 
 // Extended dynamic app colors
 data class AppThemeColors(
@@ -81,6 +98,14 @@ data class AppThemeColors(
     val rentPaidBg: Color,
     val rentPaidBorder: Color,
     val rentPaidText: Color,
+    val powerAmberBg: Color,
+    val powerAmberBorder: Color,
+    val powerAmberText: Color,
+    val advancePurpleBg: Color,
+    val advancePurpleBorder: Color,
+    val advancePurpleText: Color,
+    val brandPrimary: Color,
+    val brandAccent: Color,
     val accentTeal: Color,
     val accentBlue: Color,
     val accentGold: Color,
@@ -95,39 +120,47 @@ data class AppThemeColors(
 
 val LightAppThemeColors = AppThemeColors(
     isDark = false,
-    background = Color(0xFFFAF7F2),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFF1F5F9),
-    surfaceCard = Color(0xFFFFFFFF),
-    border = Color(0xFFE2E8F0),
-    borderLight = Color(0xFFF1F5F9),
-    textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF334155),
-    textMuted = Color(0xFF64748B),
-    headerGradient = listOf(Color(0xFFE1F5FE), Color(0xFFE0F2FE), Color(0xFFFAF7F2)),
-    headerText = Color(0xFF0F172A),
-    headerSubtext = Color(0xFF475569),
-    rentDueBg = Color(0xFFFEF2F2),
-    rentDueBorder = Color(0xFFFECACA),
-    rentDueText = Color(0xFFDC2626),
-    rentPaidBg = Color(0xFFF0FDF4),
-    rentPaidBorder = Color(0xFFBBF7D0),
-    rentPaidText = Color(0xFF15803D),
+    background = Color(0xFFCDE3EA), // User's requested soft background #CDE3EA
+    surface = Color(0xFFDADDDE), // User's requested #DADDDE for white
+    surfaceVariant = Color(0xFFD2D7D9),
+    surfaceCard = Color(0xFFDADDDE), // User's requested #DADDDE for white
+    border = Color(0xFFB0B7BA),
+    borderLight = Color(0xFFC4CCD0),
+    textPrimary = Color(0xFF1F2937), // Comfortable Dark Slate (No harsh deep blue)
+    textSecondary = Color(0xFF4B5563),
+    textMuted = Color(0xFF6B7280),
+    headerGradient = listOf(Color(0xFFCDE3EA), Color(0xFFD4E2E8), Color(0xFFCDE3EA)),
+    headerText = Color(0xFF1F2937),
+    headerSubtext = Color(0xFF4B5563),
+    rentDueBg = Color(0xFFFEE2E2),
+    rentDueBorder = Color(0xFFFCA5A5),
+    rentDueText = Color(0xFF991B1B),
+    rentPaidBg = Color(0xFFDCFCE7),
+    rentPaidBorder = Color(0xFF86EFAC),
+    rentPaidText = Color(0xFF166534),
+    powerAmberBg = Color(0xFFFEF3C7),
+    powerAmberBorder = Color(0xFFFDE68A),
+    powerAmberText = Color(0xFFB45309),
+    advancePurpleBg = Color(0xFFEEF2FF),
+    advancePurpleBorder = Color(0xFFC7D2FE),
+    advancePurpleText = Color(0xFF4338CA),
+    brandPrimary = Color(0xFF8AAAF4), // Soft Cornflower Blue #8AAAF4
+    brandAccent = Color(0xFF8AAAF4),
     accentTeal = Color(0xFF0D9488),
-    accentBlue = Color(0xFF2563EB),
-    accentGold = Color(0xFFD97706),
-    navBarBg = Color(0xFFFFFFFF),
-    navBarSelectedIcon = Color(0xFF1E3A8A),
-    navBarSelectedText = Color(0xFF1E3A8A),
-    navBarIndicator = Color(0xFFDBEAFE),
-    navBarUnselected = Color(0xFF64748B),
-    dialogBg = Color(0xFFFFFFFF),
-    dialogInputBg = Color(0xFFF8FAFC)
+    accentBlue = Color(0xFF8AAAF4),
+    accentGold = Color(0xFFB45309),
+    navBarBg = Color(0xFFDADDDE), // Matching footer background #DADDDE
+    navBarSelectedIcon = Color(0xFF1F2937), // Matching footer icon
+    navBarSelectedText = Color(0xFF1F2937), // Matching footer text
+    navBarIndicator = Color(0xFF8AAAF4), // Soft Blue indicator pill #8AAAF4
+    navBarUnselected = Color(0xFF6B7280),
+    dialogBg = Color(0xFFDADDDE), // Matching dialog surface #DADDDE
+    dialogInputBg = Color(0xFFE8ECEE)
 )
 
 val DarkAppThemeColors = AppThemeColors(
     isDark = true,
-    background = Color(0xFF0B0F19),
+    background = Color(0xFFCDE3EA),
     surface = Color(0xFF131C2E),
     surfaceVariant = Color(0xFF1E293B),
     surfaceCard = Color(0xFF182234),
@@ -136,22 +169,30 @@ val DarkAppThemeColors = AppThemeColors(
     textPrimary = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFCBD5E1),
     textMuted = Color(0xFF94A3B8),
-    headerGradient = listOf(Color(0xFF0F172A), Color(0xFF131C2E), Color(0xFF0B0F19)),
+    headerGradient = listOf(Color(0xFF0F172A), Color(0xFF1E1B4B), Color(0xFF0B0F19)),
     headerText = Color(0xFFF8FAFC),
     headerSubtext = Color(0xFF94A3B8),
-    rentDueBg = Color(0xFF3B1219),
+    rentDueBg = Color(0xFF450A0A),
     rentDueBorder = Color(0xFF7F1D1D),
-    rentDueText = Color(0xFFF87171),
-    rentPaidBg = Color(0xFF062D1C),
+    rentDueText = Color(0xFFFCA5A5),
+    rentPaidBg = Color(0xFF052E16),
     rentPaidBorder = Color(0xFF166534),
-    rentPaidText = Color(0xFF4ADE80),
+    rentPaidText = Color(0xFF86EFAC),
+    powerAmberBg = Color(0xFF451A03),
+    powerAmberBorder = Color(0xFF78350F),
+    powerAmberText = Color(0xFFFDE68A),
+    advancePurpleBg = Color(0xFF1E1B4B),
+    advancePurpleBorder = Color(0xFF4338CA),
+    advancePurpleText = Color(0xFFC7D2FE),
+    brandPrimary = Color(0xFF3B82F6),
+    brandAccent = Color(0xFF60A5FA),
     accentTeal = Color(0xFF14B8A6),
     accentBlue = Color(0xFF38BDF8),
     accentGold = Color(0xFFFBBF24),
     navBarBg = Color(0xFF131C2E),
     navBarSelectedIcon = Color(0xFF38BDF8),
     navBarSelectedText = Color(0xFF38BDF8),
-    navBarIndicator = Color(0xFF1E3A8A).copy(alpha = 0.55f),
+    navBarIndicator = Color(0xFF334155),
     navBarUnselected = Color(0xFF94A3B8),
     dialogBg = Color(0xFF131C2E),
     dialogInputBg = Color(0xFF1E293B)

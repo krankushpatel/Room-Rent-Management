@@ -175,7 +175,7 @@ fun LandlordDrawerSheet(
                             Icon(
                                 imageVector = Icons.Default.AccountCircle,
                                 contentDescription = "Profile",
-                                tint = Color(0xFF2563EB)
+                                tint = Color(0xFF8AAAF4)
                             )
                         },
                         label = {
@@ -245,7 +245,7 @@ fun LandlordDrawerSheet(
                             Icon(
                                 imageVector = Icons.Default.FileDownload,
                                 contentDescription = "Export Data",
-                                tint = Color(0xFF2563EB)
+                                tint = Color(0xFF8AAAF4)
                             )
                         },
                         label = {

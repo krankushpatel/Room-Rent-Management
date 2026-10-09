@@ -69,6 +69,7 @@ fun RenterCard(
     val latestBill = renterBills.maxByOrNull { it.createdDate }
     val pendingAdvance = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
     val rentDue = if (renterBills.isEmpty()) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+    val advanceCredit = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
     val totalDue = pendingAdvance + rentDue
     val isDue = totalDue > 0
     val firstChar = renter.fullName.firstOrNull()?.uppercase() ?: "R"
@@ -78,6 +79,7 @@ fun RenterCard(
     val subText = when {
         hasAdvanceDue && rentDue > 0 -> "Adv + Rent Due"
         hasAdvanceDue -> "Adv Due (₹${pendingAdvance.toInt()})"
+        advanceCredit > 0 -> "Advance Credit Available"
         latestBill != null -> formatShortMonthYear(latestBill.billMonthYear)
         renterBills.isEmpty() -> "New Renter"
         else -> "Settled"
@@ -182,6 +184,20 @@ fun RenterCard(
                         Text(
                             text = "DUE: ₹${"%,.0f".format(totalDue)}",
                             color = colors.rentDueText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (advanceCredit > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.advancePurpleBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.advancePurpleBorder)
+                    ) {
+                        Text(
+                            text = "ADVANCE: ₹${"%,.0f".format(advanceCredit)}",
+                            color = colors.advancePurpleText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

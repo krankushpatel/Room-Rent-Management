@@ -30,6 +30,8 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
 import com.example.ui.theme.*
+import com.example.util.DueBreakdown
+import com.example.util.RentBillingUtils
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -70,20 +72,31 @@ fun CollectPaymentDialog(
     val pendingSecurity = remember(selectedRenter) {
         (selectedRenter?.let { it.totalSecurityAgreed - it.securityPaid } ?: 0.0).coerceAtLeast(0.0)
     }
+    val dueBreakdown = remember(selectedRenter, bills) {
+        selectedRenter?.let { RentBillingUtils.getRenterDueBreakdown(it, bills) } ?: DueBreakdown(0.0, 0.0, 0.0)
+    }
     val rentDue = remember(selectedRenter, hasBills) {
         if (!hasBills) 0.0 else (selectedRenter?.currentDueBalance ?: 0.0).coerceAtLeast(0.0)
     }
     val hasAdvanceDue = pendingSecurity > 0
 
     var selectedCategory by remember(selectedRenter?.id) {
-        mutableStateOf(if (hasAdvanceDue) "ADVANCE" else "RENT")
+        mutableStateOf(
+            when {
+                hasAdvanceDue -> "ADVANCE"
+                dueBreakdown.rentDue > 0 && dueBreakdown.utilityDue > 0 -> "COMBINED"
+                dueBreakdown.utilityDue > 0 -> "ELECTRICITY"
+                else -> "RENT"
+            }
+        )
     }
 
     var amountText by remember(selectedRenter?.id, selectedCategory) {
-        val initialAmount = if (selectedCategory == "ADVANCE") {
-            if (pendingSecurity > 0) "%.0f".format(pendingSecurity) else ""
-        } else {
-            if (rentDue > 0) "%.0f".format(rentDue) else ""
+        val initialAmount = when (selectedCategory) {
+            "ADVANCE" -> if (pendingSecurity > 0) "%.0f".format(pendingSecurity) else ""
+            "ELECTRICITY" -> if (dueBreakdown.utilityDue > 0) "%.0f".format(dueBreakdown.utilityDue) else ""
+            "RENT" -> if (dueBreakdown.rentDue > 0) "%.0f".format(dueBreakdown.rentDue) else if (rentDue > 0) "%.0f".format(rentDue) else ""
+            else -> if (rentDue > 0) "%.0f".format(rentDue) else ""
         }
         mutableStateOf(initialAmount)
     }
@@ -227,7 +240,7 @@ fun CollectPaymentDialog(
                             ExposedDropdownMenu(
                                 expanded = expandedRenterDropdown,
                                 onDismissRequest = { expandedRenterDropdown = false },
-                                modifier = Modifier.background(Color.White)
+                                modifier = Modifier.background(Color(0xFFDADDDE))
                             ) {
                                 renters.forEach { renter ->
                                     val rBills = bills.filter { it.renterId == renter.id }
@@ -271,7 +284,7 @@ fun CollectPaymentDialog(
                         }
                     }
 
-                    // Payment Category Dropdown (Rent vs Advance)
+                    // Payment Category Dropdown (Rent vs Advance vs Electricity)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = if (isHindi) "भुगतान मद (Payment For)" else "Payment For",
@@ -283,14 +296,11 @@ fun CollectPaymentDialog(
                             expanded = expandedCategoryDropdown,
                             onExpandedChange = { expandedCategoryDropdown = !expandedCategoryDropdown }
                         ) {
-                            val displayCategoryText = if (selectedCategory == "ADVANCE") {
-                                if (isHindi) {
-                                    if (pendingSecurity > 0) "एडवांस / सिक्योरिटी (₹${pendingSecurity.toInt()} बाकी)" else "एडवांस / सिक्योरिटी डिपॉजिट"
-                                } else {
-                                    if (pendingSecurity > 0) "Advance / Security Deposit (Due: ₹${pendingSecurity.toInt()})" else "Advance / Security Deposit"
-                                }
-                            } else {
-                                if (isHindi) "कमरे का किराया / बिल" else "Room Rent / Bill"
+                            val displayCategoryText = when (selectedCategory) {
+                                "ADVANCE" -> if (isHindi) "🛡️ एडवांस / सिक्योरिटी ${if (pendingSecurity > 0) "(₹${pendingSecurity.toInt()} बाकी)" else ""}" else "🛡️ Advance / Security ${if (pendingSecurity > 0) "(Due: ₹${pendingSecurity.toInt()})" else ""}"
+                                "ELECTRICITY" -> if (isHindi) "⚡ केवल बिजली व पानी बिल ${if (dueBreakdown.utilityDue > 0) "(₹${dueBreakdown.utilityDue.toInt()} बाकी)" else ""}" else "⚡ Electricity & Water Bill ${if (dueBreakdown.utilityDue > 0) "(Due: ₹${dueBreakdown.utilityDue.toInt()})" else ""}"
+                                "RENT" -> if (isHindi) "🏠 केवल रूम रेंट ${if (dueBreakdown.rentDue > 0) "(₹${dueBreakdown.rentDue.toInt()} बाकी)" else ""}" else "🏠 Room Rent Only ${if (dueBreakdown.rentDue > 0) "(Due: ₹${dueBreakdown.rentDue.toInt()})" else ""}"
+                                else -> if (isHindi) "🧾 कुल बकाया (रेंट + बिजली) (₹${rentDue.toInt()})" else "🧾 Total Bill / Combined (₹${rentDue.toInt()})"
                             }
 
                             OutlinedTextField(
@@ -310,7 +320,7 @@ fun CollectPaymentDialog(
                             ExposedDropdownMenu(
                                 expanded = expandedCategoryDropdown,
                                 onDismissRequest = { expandedCategoryDropdown = false },
-                                modifier = Modifier.background(Color.White)
+                                modifier = Modifier.background(Color(0xFFDADDDE))
                             ) {
                                 // Only show Advance option if this renter actually has advance due or agreed
                                 if (hasAdvanceDue || (selectedRenter?.totalSecurityAgreed ?: 0.0) > 0) {
@@ -341,7 +351,11 @@ fun CollectPaymentDialog(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = if (isHindi) "🏠 कमरे का किराया / बिल" else "🏠 Room Rent / Bill",
+                                            text = if (isHindi) {
+                                                "🏠 केवल रूम रेंट ${if (dueBreakdown.rentDue > 0) "(₹${dueBreakdown.rentDue.toInt()} बाकी)" else ""}"
+                                            } else {
+                                                "🏠 Room Rent Only ${if (dueBreakdown.rentDue > 0) "(Due: ₹${dueBreakdown.rentDue.toInt()})" else ""}"
+                                            },
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFF0F172A),
                                             fontSize = 13.sp
@@ -352,53 +366,175 @@ fun CollectPaymentDialog(
                                     ),
                                     onClick = {
                                         selectedCategory = "RENT"
-                                        amountText = if (rentDue > 0) "%.0f".format(rentDue) else ""
+                                        amountText = if (dueBreakdown.rentDue > 0) "%.0f".format(dueBreakdown.rentDue) else if (rentDue > 0) "%.0f".format(rentDue) else ""
                                         expandedCategoryDropdown = false
                                     }
                                 )
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isHindi) {
+                                                "⚡ केवल बिजली व पानी बिल ${if (dueBreakdown.utilityDue > 0) "(₹${dueBreakdown.utilityDue.toInt()} बाकी)" else ""}"
+                                            } else {
+                                                "⚡ Electricity & Water Bill ${if (dueBreakdown.utilityDue > 0) "(Due: ₹${dueBreakdown.utilityDue.toInt()})" else ""}"
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF0F172A),
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    colors = MenuDefaults.itemColors(
+                                        textColor = Color(0xFF0F172A)
+                                    ),
+                                    onClick = {
+                                        selectedCategory = "ELECTRICITY"
+                                        amountText = if (dueBreakdown.utilityDue > 0) "%.0f".format(dueBreakdown.utilityDue) else ""
+                                        expandedCategoryDropdown = false
+                                    }
+                                )
+
+                                if (dueBreakdown.rentDue > 0 && dueBreakdown.utilityDue > 0) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isHindi) "🧾 कुल बकाया (रेंट + बिजली ₹${rentDue.toInt()})" else "🧾 Total Bill / Combined (₹${rentDue.toInt()})",
+                                                fontWeight = FontWeight.Bold,
+                                                color = RentDueRed,
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        colors = MenuDefaults.itemColors(
+                                            textColor = RentDueRed
+                                        ),
+                                        onClick = {
+                                            selectedCategory = "COMBINED"
+                                            amountText = if (rentDue > 0) "%.0f".format(rentDue) else ""
+                                            expandedCategoryDropdown = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Due Info Banner (Horizontal single-line with proper spacing)
-                    selectedRenter?.let { _ ->
+                    // Due Info Banner with Rent & Electricity breakdown
+                    selectedRenter?.let { renter ->
                         val isAdv = selectedCategory == "ADVANCE"
-                        val activeDue = if (isAdv) pendingSecurity else rentDue
-                        val labelText = if (isAdv) {
-                            if (isHindi) "सिक्योरिटी बकाया:" else "Pending Security Deposit:"
-                        } else {
-                            if (isHindi) "कमरा किराया बकाया:" else "Current Rent / Bill Due:"
+                        val activeDue = when (selectedCategory) {
+                            "ADVANCE" -> pendingSecurity
+                            "ELECTRICITY" -> if (dueBreakdown.utilityDue > 0) dueBreakdown.utilityDue else rentDue
+                            "RENT" -> if (dueBreakdown.rentDue > 0) dueBreakdown.rentDue else rentDue
+                            else -> rentDue
+                        }
+                        val labelText = when (selectedCategory) {
+                            "ADVANCE" -> if (isHindi) "सिक्योरिटी बकाया:" else "Pending Security Deposit:"
+                            "ELECTRICITY" -> if (isHindi) "बिजली/पानी बिल बकाया:" else "Electricity/Water Due:"
+                            "RENT" -> if (isHindi) "कमरा किराया बकाया:" else "Room Rent Due:"
+                            else -> if (isHindi) "कुल बकाया राशि:" else "Total Balance Due:"
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (activeDue > 0) RentDueRedBg else RentPaidGreenBg,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        val renterAdvanceCredit = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activeDue > 0) RentDueRedBg else RentPaidGreenBg,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = labelText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (activeDue > 0) RentDueRed else RentPaidGreen,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                    maxLines = 1
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "₹${"%,.0f".format(activeDue)}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (activeDue > 0) RentDueRed else RentPaidGreen,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = labelText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (activeDue > 0) RentDueRed else RentPaidGreen,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "₹${"%,.0f".format(activeDue)}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (activeDue > 0) RentDueRed else RentPaidGreen,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            // Show Split Card when both Rent & Electricity are pending
+                            if (!isAdv && dueBreakdown.rentDue > 0 && dueBreakdown.utilityDue > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFEEF2FF),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(if (isHindi) "🏠 रेंट:" else "🏠 Rent:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF3730A3))
+                                            Text("₹${"%,.0f".format(dueBreakdown.rentDue)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3730A3))
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFFEF3C7),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(if (isHindi) "⚡ बिजली:" else "⚡ Power:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF92400E))
+                                            Text("₹${"%,.0f".format(dueBreakdown.utilityDue)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!isAdv && renterAdvanceCredit > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFF0FDF4),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "🛡️ उपलब्ध एडवांस क्रेडिट:" else "🛡️ Advance Credit Available:",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF166534)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(renterAdvanceCredit)}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF166534)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -417,6 +553,39 @@ fun CollectPaymentDialog(
                         colors = appOutlinedTextFieldColors(),
                         textStyle = TextStyle(color = Color(0xFF0F172A), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     )
+
+                    // Excess Overpayment Notice (if entered > due)
+                    val enteredAmount = amountText.toDoubleOrNull() ?: 0.0
+                    val isRentCategory = selectedCategory != "ADVANCE"
+                    val excessAmount = if (isRentCategory && enteredAmount > rentDue) enteredAmount - rentDue else 0.0
+
+                    if (excessAmount > 0.0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF0FDF4),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(text = "✨", fontSize = 14.sp)
+                                Text(
+                                    text = if (isHindi) {
+                                        "अतिरिक्त ₹${"%,.0f".format(excessAmount)} एडवांस क्रेडिट में जुड़ेगा और अगले महीने के बिल में अपने आप कट जाएगा।"
+                                    } else {
+                                        "Extra ₹${"%,.0f".format(excessAmount)} will be saved as Advance Credit & automatically adjusted in next bill."
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF166534),
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                    }
 
                     // Payment Mode
                     Column(
@@ -437,9 +606,9 @@ fun CollectPaymentDialog(
                         ) {
                             listOf(
                                 "UPI" to "UPI",
-                                "CASH" to "Cash",
-                                "BANK_TRANSFER" to "Bank Transfer",
-                                "CHEQUE" to "Cheque"
+                                "CASH" to if (isHindi) "नकद (Cash)" else "Cash",
+                                "BANK_TRANSFER" to if (isHindi) "बैंक ट्रांसफर" else "Bank Transfer",
+                                "CHEQUE" to if (isHindi) "चेक (Cheque)" else "Cheque"
                             ).forEach { (modeKey, displayLabel) ->
                                 FilterChip(
                                     selected = selectedMode == modeKey,
@@ -455,7 +624,7 @@ fun CollectPaymentDialog(
                         value = paymentDateFormatted,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Payment Date") },
+                        label = { Text(if (isHindi) "भुगतान तारीख" else "Payment Date") },
                         trailingIcon = {
                             IconButton(onClick = { showDatePicker() }) {
                                 Icon(
@@ -483,8 +652,16 @@ fun CollectPaymentDialog(
                                 remarks = it 
                             }
                         },
-                        label = { Text("Notes (Optional)") },
-                        placeholder = { Text(if (selectedCategory == "ADVANCE") "e.g. Remaining security deposit" else "e.g. Paid via UPI / Cash in hand") },
+                        label = { Text(if (isHindi) "विवरण / रिमार्क्स (वैकल्पिक)" else "Notes (Optional)") },
+                        placeholder = {
+                            Text(
+                                if (selectedCategory == "ADVANCE") {
+                                    if (isHindi) "उदा. बची हुई सिक्योरिटी जमा" else "e.g. Remaining security deposit"
+                                } else {
+                                    if (isHindi) "उदा. UPI / कैश प्राप्त" else "e.g. Paid via UPI / Cash in hand"
+                                }
+                            )
+                        },
                         supportingText = {
                             Text(
                                 text = "${remarks.length}/100",

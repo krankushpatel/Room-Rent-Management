@@ -159,16 +159,16 @@ fun PastTenantsDialog(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AccentBlue,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = Color.White,
-                                    labelColor = Slate900
+                                    selectedContainerColor = Color(0xFF8AAAF4),
+                                    selectedLabelColor = Color(0xFF0F172A),
+                                    containerColor = Color(0xFFDADDDE),
+                                    labelColor = Color(0xFF1F2937)
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = isSelected,
-                                    borderColor = Color(0xFFCBD5E1),
-                                    selectedBorderColor = AccentBlue
+                                    borderColor = Color(0xFFB0B7BA),
+                                    selectedBorderColor = Color(0xFF8AAAF4)
                                 )
                             )
                         }
@@ -339,8 +339,8 @@ fun PastTenantCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFDADDDE)),
+        border = BorderStroke(1.dp, Color(0xFFB0B7BA)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(

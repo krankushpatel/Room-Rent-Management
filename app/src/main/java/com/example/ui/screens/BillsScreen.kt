@@ -9,10 +9,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,44 +28,87 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BillEntity
 import com.example.ui.theme.*
+import com.example.util.RentBillingUtils
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BillsScreen(
     bills: List<BillEntity>,
+    selectedLanguage: String = "EN",
     onAddBillClick: () -> Unit,
     onCollectPaymentClick: ((renterId: Int) -> Unit)? = null
 ) {
+    val isHindi = selectedLanguage == "HI"
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "DUE", "PAID"
 
-    // Limit paid bills shown in Bills section to last 2 months max, while keeping all unpaid/due bills
-    val filteredBills = remember(bills) {
-        val calendar = Calendar.getInstance().apply {
-            add(Calendar.MONTH, -2)
-        }
-        val twoMonthsAgoMs = calendar.timeInMillis
+    val currentMonthStr = remember {
+        SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date())
+    }
 
-        bills.filter { bill ->
-            if (bill.status != "PAID") {
-                true
-            } else {
-                bill.createdDate == 0L || bill.createdDate >= twoMonthsAgoMs
+    // Available distinct billing months sorted chronologically descending
+    val availableMonths = remember(bills) {
+        val sdf = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+        val map = linkedMapOf<String, Long>()
+        bills.forEach { bill ->
+            val parsed = RentBillingUtils.parseMonthYear(bill.billMonthYear)
+            val monthKey = parsed?.let { sdf.format(it.time) } ?: bill.billMonthYear.trim().ifEmpty { null }
+            if (monthKey != null) {
+                val time = parsed?.timeInMillis ?: bill.createdDate
+                if (!map.containsKey(monthKey) || time > (map[monthKey] ?: 0L)) {
+                    map[monthKey] = time
+                }
             }
+        }
+        map.entries.sortedByDescending { it.value }.map { it.key }
+    }
+
+    var hasSetInitialMonth by rememberSaveable { mutableStateOf(false) }
+    var selectedMonthYear by rememberSaveable { mutableStateOf(currentMonthStr) }
+
+    // If initial load and current month has 0 bills but older months exist, pick latest bill month
+    LaunchedEffect(availableMonths) {
+        if (!hasSetInitialMonth && availableMonths.isNotEmpty()) {
+            if (!availableMonths.contains(currentMonthStr)) {
+                selectedMonthYear = availableMonths.first()
+            }
+            hasSetInitialMonth = true
         }
     }
 
-    val dueBills = remember(filteredBills) { filteredBills.filter { it.status != "PAID" } }
-    val paidBills = remember(filteredBills) { filteredBills.filter { it.status == "PAID" } }
+    // Bills scoped to selected month (or all months if ALL_MONTHS chosen)
+    val monthBills = remember(bills, selectedMonthYear) {
+        bills.filter { billMatchesSelectedMonth(it, selectedMonthYear) }
+    }
 
-    val displayedBills = remember(filteredBills, selectedFilter) {
+    val dueBills = remember(monthBills) { monthBills.filter { it.status != "PAID" } }
+    val paidBills = remember(monthBills) { monthBills.filter { it.status == "PAID" } }
+
+    val displayedBills = remember(monthBills, selectedFilter) {
         when (selectedFilter) {
             "DUE" -> dueBills
             "PAID" -> paidBills
-            else -> filteredBills
+            else -> monthBills
         }
     }
+
+    // Month financial metrics
+    val totalBilled = remember(monthBills) {
+        monthBills.sumOf { bill ->
+            val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
+            val netCurrentCharges = (currentCharges - bill.advanceAdjusted).coerceAtLeast(0.0)
+            maxOf(bill.totalBillAmount, netCurrentCharges + bill.previousDueAmount)
+        }
+    }
+    val totalCollected = remember(monthBills) {
+        monthBills.sumOf { it.paidAmount }
+    }
+    val totalPending = (totalBilled - totalCollected).coerceAtLeast(0.0)
+    val collectionPercent = if (totalBilled > 0) ((totalCollected / totalBilled) * 100).toInt().coerceIn(0, 100) else 0
 
     val colors = AppTheme.colors
 
@@ -74,24 +122,24 @@ fun BillsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             // Header
-            Surface(color = colors.surfaceCard, modifier = Modifier.fillMaxWidth()) {
+            Surface(color = colors.background, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
                             Text(
-                                text = "Monthly Rent Bills",
+                                text = if (isHindi) "मासिक किराया बिल" else "Monthly Rent Bills",
                                 color = colors.textPrimary,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${dueBills.size} Due • ${paidBills.size} Paid",
+                                text = "${dueBills.size} ${if (isHindi) "बाकी" else "Due"} • ${paidBills.size} ${if (isHindi) "जमा" else "Paid"}",
                                 color = colors.textMuted,
                                 fontSize = 12.sp
                             )
@@ -99,30 +147,337 @@ fun BillsScreen(
 
                         Button(
                             onClick = onAddBillClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF8AAAF4),
+                                contentColor = Color(0xFF0F172A)
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color(0xFF0F172A), modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("New Bill", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(if (isHindi) "+ नया बिल" else "New Bill", color = Color(0xFF0F172A), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
-                    // Filter Tabs (ALL / DUE / PAID)
+                    // Month Selector & Navigator Bar (Method 1)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (colors.isDark) colors.surfaceVariant.copy(alpha = 0.5f) else Color(0xFFF1F5F9),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Previous Month Button [ < ]
+                            IconButton(
+                                onClick = {
+                                    val sdf = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+                                    val cal = if (selectedMonthYear == "ALL_MONTHS") {
+                                        Calendar.getInstance()
+                                    } else {
+                                        RentBillingUtils.parseMonthYear(selectedMonthYear) ?: Calendar.getInstance()
+                                    }
+                                    cal.add(Calendar.MONTH, -1)
+                                    selectedMonthYear = sdf.format(cal.time)
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronLeft,
+                                    contentDescription = if (isHindi) "पिछला महीना" else "Previous Month",
+                                    tint = colors.textPrimary
+                                )
+                            }
+
+                            // Center Month Selector Pill with Dropdown
+                            Box(contentAlignment = Alignment.Center) {
+                                var showMonthMenu by remember { mutableStateOf(false) }
+
+                                Surface(
+                                    onClick = { showMonthMenu = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = if (selectedMonthYear == "ALL_MONTHS") {
+                                        if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDBEAFE)
+                                    } else {
+                                        if (colors.isDark) colors.surfaceCard else Color.White
+                                    },
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (selectedMonthYear == "ALL_MONTHS") AccentBlue else colors.border
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarToday,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = if (selectedMonthYear == "ALL_MONTHS") AccentBlue else colors.textPrimary
+                                        )
+                                        Text(
+                                            text = if (selectedMonthYear == "ALL_MONTHS") {
+                                                if (isHindi) "सभी महीने (All Months)" else "All Months"
+                                            } else {
+                                                formatDisplayMonth(selectedMonthYear, isHindi)
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = showMonthMenu,
+                                    onDismissRequest = { showMonthMenu = false },
+                                    modifier = Modifier.background(colors.surfaceCard)
+                                ) {
+                                    // Option: All Months
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (isHindi) "📅 सभी महीने (All Months)" else "📅 All Months",
+                                                    fontWeight = if (selectedMonthYear == "ALL_MONTHS") FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selectedMonthYear == "ALL_MONTHS") AccentBlue else colors.textPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(16.dp))
+                                                Text(
+                                                    text = "(${bills.size})",
+                                                    fontSize = 12.sp,
+                                                    color = colors.textMuted
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedMonthYear = "ALL_MONTHS"
+                                            showMonthMenu = false
+                                        }
+                                    )
+
+                                    HorizontalDivider(color = colors.border)
+
+                                    // List distinct months from bills + current month
+                                    val menuMonths = (listOf(currentMonthStr) + availableMonths).distinct()
+
+                                    menuMonths.forEach { mStr ->
+                                        val count = bills.count { billMatchesSelectedMonth(it, mStr) }
+                                        val isCurrent = mStr.equals(currentMonthStr, ignoreCase = true)
+                                        val isSelected = selectedMonthYear.equals(mStr, ignoreCase = true)
+
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = formatDisplayMonth(mStr, isHindi),
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (isSelected) AccentBlue else colors.textPrimary
+                                                        )
+                                                        if (isCurrent) {
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                            Surface(
+                                                                shape = RoundedCornerShape(4.dp),
+                                                                color = Color(0xFFDCFCE7)
+                                                             ) {
+                                                                Text(
+                                                                    text = if (isHindi) "चालू" else "Current",
+                                                                    fontSize = 9.sp,
+                                                                    color = Color(0xFF15803D),
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.width(16.dp))
+                                                    Text(
+                                                        text = "$count ${if (isHindi) "बिल" else "bills"}",
+                                                        fontSize = 12.sp,
+                                                        color = colors.textMuted
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                selectedMonthYear = mStr
+                                                showMonthMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Next Month Button [ > ]
+                            IconButton(
+                                onClick = {
+                                    val sdf = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+                                    val cal = if (selectedMonthYear == "ALL_MONTHS") {
+                                        Calendar.getInstance()
+                                    } else {
+                                        RentBillingUtils.parseMonthYear(selectedMonthYear) ?: Calendar.getInstance()
+                                    }
+                                    cal.add(Calendar.MONTH, 1)
+                                    selectedMonthYear = sdf.format(cal.time)
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = if (isHindi) "अगला महीना" else "Next Month",
+                                    tint = colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    // Monthly Financial Summary Card (Mini Snapshot)
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (colors.isDark) colors.surfaceCard else Color.White
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isHindi) "कुल बिल" else "Total Billed",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = "₹${"%,.0f".format(totalBilled)}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "वसूल हुआ" else "Collected",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = "₹${"%,.0f".format(totalCollected)}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.rentPaidText
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "बकाया" else "Pending Due",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = "₹${"%,.0f".format(totalPending)}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (totalPending > 0) colors.rentDueText else colors.textMuted
+                                    )
+                                }
+                            }
+
+                            if (totalBilled > 0) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(6.dp)
+                                            .background(
+                                                if (colors.isDark) Color(0xFF334155) else Color(0xFFE2E8F0),
+                                                RoundedCornerShape(3.dp)
+                                            )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth((collectionPercent / 100f).coerceIn(0f, 1f))
+                                                .fillMaxHeight()
+                                                .background(
+                                                    colors.rentPaidText,
+                                                    RoundedCornerShape(3.dp)
+                                                )
+                                        )
+                                    }
+                                    Text(
+                                        text = "$collectionPercent% ${if (isHindi) "वसूल" else "collected"}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Filter Tabs (ALL / DUE / PAID) & Quick Month Toggle
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = selectedFilter == "ALL",
                             onClick = { selectedFilter = "ALL" },
-                            label = { Text("All Bills (${filteredBills.size})") },
+                            label = { Text(if (isHindi) "सभी (${monthBills.size})" else "All (${monthBills.size})") },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AccentBlue,
-                                selectedLabelColor = Color.White,
-                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                selectedContainerColor = Color(0xFF8AAAF4),
+                                selectedLabelColor = Color(0xFF0F172A),
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
                                 labelColor = colors.textPrimary
                             )
                         )
@@ -130,11 +485,11 @@ fun BillsScreen(
                         FilterChip(
                             selected = selectedFilter == "DUE",
                             onClick = { selectedFilter = "DUE" },
-                            label = { Text("Due (${dueBills.size})", fontWeight = FontWeight.Bold) },
+                            label = { Text(if (isHindi) "बाकी (${dueBills.size})" else "Due (${dueBills.size})", fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = colors.rentDueBg,
                                 selectedLabelColor = colors.rentDueText,
-                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
                                 labelColor = colors.textMuted
                             )
                         )
@@ -142,14 +497,36 @@ fun BillsScreen(
                         FilterChip(
                             selected = selectedFilter == "PAID",
                             onClick = { selectedFilter = "PAID" },
-                            label = { Text("Paid (${paidBills.size})", fontWeight = FontWeight.Bold) },
+                            label = { Text(if (isHindi) "जमा (${paidBills.size})" else "Paid (${paidBills.size})", fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = colors.rentPaidBg,
                                 selectedLabelColor = colors.rentPaidText,
-                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
                                 labelColor = colors.textMuted
                             )
                         )
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        if (selectedMonthYear != "ALL_MONTHS") {
+                            TextButton(
+                                onClick = { selectedMonthYear = "ALL_MONTHS" },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
+                                Icon(imageVector = Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(13.dp), tint = AccentBlue)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(if (isHindi) "सारे देखें" else "All Time", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { selectedMonthYear = currentMonthStr },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
+                                Icon(imageVector = Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(13.dp), tint = AccentBlue)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(if (isHindi) "चालू महीना" else "This Month", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = colors.border, thickness = 1.dp)
@@ -163,21 +540,85 @@ fun BillsScreen(
                         .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarToday,
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+
+                        val emptyTitle = when (selectedFilter) {
+                            "DUE" -> if (isHindi) "${formatDisplayMonth(selectedMonthYear, isHindi)} में कोई बकाया बिल नहीं है!" else "No outstanding due bills in ${formatDisplayMonth(selectedMonthYear, isHindi)}!"
+                            "PAID" -> if (isHindi) "${formatDisplayMonth(selectedMonthYear, isHindi)} में कोई भुगतान किया बिल नहीं है।" else "No paid bills yet in ${formatDisplayMonth(selectedMonthYear, isHindi)}."
+                            else -> if (selectedMonthYear == "ALL_MONTHS") {
+                                if (isHindi) "अभी तक कोई बिल नहीं बना है।" else "No bills generated yet."
+                            } else {
+                                if (isHindi) "${formatDisplayMonth(selectedMonthYear, isHindi)} में कोई बिल नहीं बना है।" else "No bills generated for ${formatDisplayMonth(selectedMonthYear, isHindi)}."
+                            }
+                        }
+
                         Text(
-                            text = if (selectedFilter == "DUE") "No outstanding due bills!"
-                            else if (selectedFilter == "PAID") "No paid bills yet."
-                            else "No bills generated yet.",
+                            text = emptyTitle,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = if (isHindi) "नया बिल जनरेट करें या पिछले महीनों में जाकर पुराने बिल देखें।" else "Generate a bill for this month or navigate to previous months.",
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
                         Button(
                             onClick = onAddBillClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                            shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Generate First Bill", color = Color.White)
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isHindi) "+ नया बिल बनाएं" else "+ Generate Bill", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (selectedMonthYear != "ALL_MONTHS" && availableMonths.isNotEmpty() && !availableMonths.contains(selectedMonthYear)) {
+                            OutlinedButton(
+                                onClick = { selectedMonthYear = availableMonths.first() },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = if (isHindi) "उपलब्ध बिल देखें (${formatDisplayMonth(availableMonths.first(), isHindi)})" else "View Available Bills (${availableMonths.first()})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (selectedMonthYear != "ALL_MONTHS" && bills.isNotEmpty()) {
+                            TextButton(
+                                onClick = { selectedMonthYear = "ALL_MONTHS" }
+                            ) {
+                                Text(
+                                    text = if (isHindi) "सभी महीनों के बिल देखें (${bills.size})" else "View All Bills (${bills.size})",
+                                    fontSize = 12.sp,
+                                    color = AccentBlue
+                                )
+                            }
                         }
                     }
                 }
@@ -205,7 +646,7 @@ fun BillsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f, fill = false)) {
                                         Text(
                                             text = "${bill.renterName} (${bill.roomNumber})",
                                             fontWeight = FontWeight.Bold,
@@ -213,24 +654,47 @@ fun BillsScreen(
                                             color = colors.textPrimary
                                         )
                                         Text(
-                                            text = "Month: ${bill.billMonthYear}",
+                                            text = if (bill.billType == "UTILITY_ONLY") (if (isHindi) "बिल: ${bill.billMonthYear}" else "Bill: ${bill.billMonthYear}") else (if (isHindi) "महीना: ${bill.billMonthYear}" else "Month: ${bill.billMonthYear}"),
                                             fontSize = 12.sp,
                                             color = colors.textMuted
                                         )
                                     }
 
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = if (bill.status == "PAID") colors.rentPaidBg else colors.rentDueBg,
-                                        border = if (bill.status == "PAID") androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder) else androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = if (bill.status == "PAID") "✓ PAID" else "• DUE",
-                                            color = if (bill.status == "PAID") colors.rentPaidText else colors.rentDueText,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
+                                        val (typeBg, typeText, typeLabel) = when (bill.billType) {
+                                            "UTILITY_ONLY" -> Triple(Color(0xFFFEF3C7), Color(0xFFB45309), if (isHindi) "⚡ बिजली बिल" else "⚡ Electricity Bill")
+                                            "RENT_ONLY" -> Triple(Color(0xFFEEF2FF), Color(0xFF4F46E5), if (isHindi) "🏠 रूम रेंट" else "🏠 Room Rent")
+                                            else -> Triple(Color(0xFFF1F5F9), Color(0xFF475569), if (isHindi) "🏠+⚡ संयुक्त" else "🏠+⚡ Combined")
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = typeBg
+                                        ) {
+                                            Text(
+                                                text = typeLabel,
+                                                color = typeText,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (bill.status == "PAID") colors.rentPaidBg else colors.rentDueBg,
+                                            border = if (bill.status == "PAID") androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder) else androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
+                                        ) {
+                                            Text(
+                                                text = if (bill.status == "PAID") "✓ PAID" else "• DUE",
+                                                color = if (bill.status == "PAID") colors.rentPaidText else colors.rentDueText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -240,8 +704,8 @@ fun BillsScreen(
                                 if (bill.billingPeriod.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (colors.isDark) Color(0xFF0C4A6E).copy(alpha = 0.4f) else Color(0xFFF0F9FF),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, if (colors.isDark) Color(0xFF0284C7).copy(alpha = 0.5f) else Color(0xFFE0F2FE)),
+                                        color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFD2D7D9),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, if (colors.isDark) Color(0xFF334155) else Color(0xFFB0B7BA)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -251,15 +715,15 @@ fun BillsScreen(
                                             Icon(
                                                 imageVector = Icons.Default.CalendarToday,
                                                 contentDescription = null,
-                                                tint = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                                                tint = if (colors.isDark) Color(0xFFCBD5E1) else Color(0xFF1F2937),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "Cycle: ${bill.billingPeriod}",
+                                                text = if (isHindi) "चक्र: ${bill.billingPeriod}" else "Cycle: ${bill.billingPeriod}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (colors.isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                                                color = if (colors.isDark) Color(0xFFE2E8F0) else Color(0xFF1F2937)
                                             )
                                         }
                                     }
@@ -278,27 +742,36 @@ fun BillsScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
-                                        val consolidatedTotal = maxOf(bill.totalBillAmount, currentCharges + bill.previousDueAmount)
+                                        val netCurrentCharges = (currentCharges - bill.advanceAdjusted).coerceAtLeast(0.0)
+                                        val consolidatedTotal = maxOf(bill.totalBillAmount, netCurrentCharges + bill.previousDueAmount)
 
-                                        BillRow("Monthly Rent", "₹${"%,.0f".format(bill.rentAmount)}", colors = colors)
-                                        if (bill.electricityCost > 0) {
-                                            BillRow("Electricity (${bill.electricityUnits} units)", "₹${"%,.1f".format(bill.electricityCost)}", colors = colors)
+                                        if (bill.rentAmount > 0) {
+                                            BillRow(if (isHindi) "कमरा किराया" else "Monthly Rent", "₹${"%,.0f".format(bill.rentAmount)}", colors = colors)
+                                        }
+                                        if (bill.electricityCost > 0 || bill.electricityUnits > 0) {
+                                            val meterSuffix = if (bill.currentElectricityMeter > 0) " [${bill.previousElectricityMeter}→${bill.currentElectricityMeter}]" else ""
+                                            val unitWord = if (isHindi) "यूनिट" else "units"
+                                            BillRow("${if (isHindi) "बिजली" else "Electricity"} (${bill.electricityUnits} $unitWord$meterSuffix)", "₹${"%,.1f".format(bill.electricityCost)}", colors = colors)
                                         }
                                         if (bill.waterCharge > 0) {
-                                            BillRow("Water / Maintenance", "₹${"%,.0f".format(bill.waterCharge)}", colors = colors)
+                                            BillRow(if (isHindi) "पानी / रखरखाव" else "Water / Maintenance", "₹${"%,.0f".format(bill.waterCharge)}", colors = colors)
                                         }
                                         if (bill.otherCharge > 0) {
-                                            BillRow("Other Charge", "₹${"%,.0f".format(bill.otherCharge)}", colors = colors)
+                                            val otherLabel = if (bill.otherNote.isNotBlank()) (if (isHindi) "अन्य: ${bill.otherNote}" else "Other: ${bill.otherNote}") else (if (isHindi) "अन्य शुल्क" else "Other Charge")
+                                            BillRow(otherLabel, "₹${"%,.0f".format(bill.otherCharge)}", colors = colors)
                                         }
                                         if (bill.previousDueAmount > 0) {
-                                            BillRow("Previous Unpaid Balance", "+ ₹${"%,.0f".format(bill.previousDueAmount)}", isHighlight = true, colors = colors)
+                                            BillRow(if (isHindi) "पिछला बकाया" else "Previous Unpaid Balance", "+ ₹${"%,.0f".format(bill.previousDueAmount)}", isHighlight = true, colors = colors)
+                                        }
+                                        if (bill.advanceAdjusted > 0) {
+                                            BillRow(if (isHindi) "एडवांस से समायोजित" else "Advance Credit Adjusted", "- ₹${"%,.0f".format(bill.advanceAdjusted)}", isHighlight = false, colors = colors)
                                         }
                                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                            Text(if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
                                             Text("₹${"%,.0f".format(consolidatedTotal)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = colors.rentDueText)
                                         }
                                     }
@@ -318,19 +791,19 @@ fun BillsScreen(
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
                                         ) {
-                                            Text("Collect Rent", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Text(if (isHindi) "किराया लें" else "Collect Rent", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         }
                                     } else {
                                         Spacer(modifier = Modifier.width(1.dp))
                                     }
                                     Button(
-                                        onClick = { shareBillReceipt(context, bill) },
+                                        onClick = { shareBillReceipt(context, bill, isHindi) },
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))
                                     ) {
                                         Icon(imageVector = Icons.Default.Message, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Send Bill Receipt", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(if (isHindi) "बिल रसीद भेजें" else "Send Bill Receipt", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -363,35 +836,108 @@ private fun BillRow(label: String, value: String, isHighlight: Boolean = false, 
     }
 }
 
-private fun shareBillReceipt(context: Context, bill: BillEntity) {
-    val billingPeriodStr = if (bill.billingPeriod.isNotBlank()) "\nBilling Cycle: ${bill.billingPeriod}" else ""
-    val prevDueStr = if (bill.previousDueAmount > 0) "\n- Previous Unpaid Dues: ₹${"%,.0f".format(bill.previousDueAmount)}" else ""
+private fun shareBillReceipt(context: Context, bill: BillEntity, isHindi: Boolean = false) {
+    val billingPeriodStr = if (bill.billingPeriod.isNotBlank()) (if (isHindi) "\nबिलिंग चक्र: ${bill.billingPeriod}" else "\nBilling Cycle: ${bill.billingPeriod}") else ""
+    val prevDueStr = if (bill.previousDueAmount > 0) (if (isHindi) "\n- पिछला बकाया: ₹${"%,.0f".format(bill.previousDueAmount)}" else "\n- Previous Unpaid Dues: ₹${"%,.0f".format(bill.previousDueAmount)}") else ""
 
     val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
-    val consolidatedTotal = maxOf(bill.totalBillAmount, currentCharges + bill.previousDueAmount)
+    val netCurrentCharges = (currentCharges - bill.advanceAdjusted).coerceAtLeast(0.0)
+    val consolidatedTotal = maxOf(bill.totalBillAmount, netCurrentCharges + bill.previousDueAmount)
+    val advanceStr = if (bill.advanceAdjusted > 0) (if (isHindi) "\n- एडवांस समायोजित: -₹${"%,.0f".format(bill.advanceAdjusted)}" else "\n- Advance Adjusted: -₹${"%,.0f".format(bill.advanceAdjusted)}") else ""
+
+    val receiptTitle = when (bill.billType) {
+        "UTILITY_ONLY" -> if (isHindi) "*⚡ बिजली व पानी बिल रसीद*" else "*⚡ ELECTRICITY & UTILITY BILL RECEIPT*"
+        "RENT_ONLY" -> if (isHindi) "*🏠 कमरा किराया बिल रसीद*" else "*🏠 ROOM RENT BILL RECEIPT*"
+        else -> if (isHindi) "*🏠+⚡ कमरा किराया व बिल रसीद*" else "*ROOM RENT & BILL RECEIPT*"
+    }
+
+    val chargesLines = buildString {
+        if (bill.rentAmount > 0) {
+            appendLine("- ${if (isHindi) "कमरा किराया" else "Monthly Rent"}: ₹${"%,.0f".format(bill.rentAmount)}")
+        }
+        if (bill.electricityCost > 0 || bill.electricityUnits > 0) {
+            val meterDetail = if (bill.currentElectricityMeter > 0) (if (isHindi) " (रीडिंग: ${bill.previousElectricityMeter} से ${bill.currentElectricityMeter})" else " (Reading: ${bill.previousElectricityMeter} to ${bill.currentElectricityMeter})") else ""
+            val unitWord = if (isHindi) "यूनिट" else "units"
+            appendLine("- ${if (isHindi) "बिजली खर्च" else "Electricity"}: ₹${"%,.1f".format(bill.electricityCost)} [${bill.electricityUnits} $unitWord$meterDetail]")
+        }
+        if (bill.waterCharge > 0) {
+            appendLine("- ${if (isHindi) "पानी/रखरखाव" else "Water/Maintenance"}: ₹${"%,.0f".format(bill.waterCharge)}")
+        }
+        if (bill.otherCharge > 0) {
+            val note = if (bill.otherNote.isNotBlank()) " (${bill.otherNote})" else ""
+            appendLine("- ${if (isHindi) "अन्य शुल्क" else "Other Charges"}$note: ₹${"%,.0f".format(bill.otherCharge)}")
+        }
+    }.trimEnd()
+
+    val dueStatus = if (bill.status == "PAID") (if (isHindi) "✓ चुकता (PAID)" else "✓ PAID") else (if (isHindi) "• बाकी (DUE)" else "• DUE / UNPAID")
+    val pleasePay = if (isHindi) "कृपया Google Pay / PhonePe / Cash द्वारा भुगतान करें।\nधन्यवाद!" else "Please pay via Google Pay / PhonePe / Cash.\nThank you!"
 
     val message = """
-        *ROOM RENT BILL RECEIPT*
-        Landlord: Ankush Kumar
+        $receiptTitle
         
-        Renter: ${bill.renterName} (${bill.roomNumber})
-        Bill Month: ${bill.billMonthYear}$billingPeriodStr
-        Due Date: ${bill.dueDate}
+        ${if (isHindi) "किरायेदार" else "Renter"}: ${bill.renterName} (${bill.roomNumber})
+        ${if (isHindi) "बिल विवरण" else "Bill Details"}: ${bill.billMonthYear}$billingPeriodStr
+        ${if (isHindi) "अंतिम तिथि" else "Due Date"}: ${bill.dueDate}
         
-        - Monthly Rent: ₹${"%,.0f".format(bill.rentAmount)}
-        - Electricity (${bill.electricityUnits} units): ₹${"%,.1f".format(bill.electricityCost)}
-        - Water/Maintenance: ₹${"%,.0f".format(bill.waterCharge)}
-        ${if (bill.otherCharge > 0) "- Other Charges: ₹${"%,.0f".format(bill.otherCharge)}" else ""}$prevDueStr
+        $chargesLines$prevDueStr$advanceStr
         
-        *TOTAL AMOUNT: ₹${"%,.0f".format(consolidatedTotal)}*
+        *${if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE"}: ₹${"%,.0f".format(consolidatedTotal)}*
+        ${if (isHindi) "स्थिति" else "Status"}: $dueStatus
         
-        Please pay via Google Pay / PhonePe / Cash.
-        Thank you!
+        $pleasePay
     """.trimIndent()
 
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, message)
     }
-    context.startActivity(Intent.createChooser(shareIntent, "Share Bill Receipt"))
+    context.startActivity(Intent.createChooser(shareIntent, if (isHindi) "बिल रसीद भेजें" else "Share Bill Receipt"))
+}
+
+private fun formatDisplayMonth(monthYear: String, isHindi: Boolean): String {
+    if (!isHindi) return monthYear
+    val parts = monthYear.trim().split(" ")
+    if (parts.size < 2) return monthYear
+    val month = parts[0]
+    val year = parts[1]
+    val hindiMonth = when (month.lowercase()) {
+        "january", "jan" -> "जनवरी"
+        "february", "feb" -> "फ़रवरी"
+        "march", "mar" -> "मार्च"
+        "april", "apr" -> "अप्रैल"
+        "may", "may" -> "मई"
+        "june", "jun" -> "जून"
+        "july", "jul" -> "जुलाई"
+        "august", "aug" -> "अगस्त"
+        "september", "sep" -> "सितम्बर"
+        "october", "oct" -> "अक्टूबर"
+        "november", "nov" -> "नवम्बर"
+        "december", "dec" -> "दिसम्बर"
+        else -> month
+    }
+    return "$hindiMonth $year"
+}
+
+private fun billMatchesSelectedMonth(bill: BillEntity, targetMonth: String): Boolean {
+    if (targetMonth == "ALL_MONTHS") return true
+
+    // Direct string match
+    if (bill.billMonthYear.trim().equals(targetMonth.trim(), ignoreCase = true)) return true
+
+    // Normalized calendar match
+    val sdf = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+    val parsed = RentBillingUtils.parseMonthYear(bill.billMonthYear)
+    if (parsed != null && sdf.format(parsed.time).equals(targetMonth.trim(), ignoreCase = true)) {
+        return true
+    }
+
+    // Fallback on createdDate if billMonthYear is empty
+    if (bill.billMonthYear.isBlank() && bill.createdDate > 0) {
+        val cal = Calendar.getInstance().apply { timeInMillis = bill.createdDate }
+        if (sdf.format(cal.time).equals(targetMonth.trim(), ignoreCase = true)) {
+            return true
+        }
+    }
+
+    return false
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +68,7 @@ fun RenterHistoryDialog(
     renter: RenterEntity,
     bills: List<BillEntity>,
     payments: List<PaymentLogEntity>,
+    selectedLanguage: String = "EN",
     onDismiss: () -> Unit,
     onDeleteTenant: (RenterEntity) -> Unit = {},
     onEditTenant: (RenterEntity) -> Unit = {},
@@ -74,12 +76,17 @@ fun RenterHistoryDialog(
     onAddBill: (RenterEntity) -> Unit = {},
     onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> }
 ) {
+    val isHindi = selectedLanguage == "HI"
     val context = LocalContext.current
     var showPersonalInfoPopup by remember { mutableStateOf(false) }
     var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
     var showDepositRefundDialog by remember { mutableStateOf(false) }
     var fullscreenImageUri by remember { mutableStateOf<String?>(null) }
+    var fullscreenSecondaryImageUri by remember { mutableStateOf<String?>(null) }
+    var fullscreenInitialTab by remember { mutableIntStateOf(0) }
     var fullscreenImageTitle by remember { mutableStateOf("Aadhar / Document View") }
+    var selectedBillForDetails by remember { mutableStateOf<BillEntity?>(null) }
+    var selectedPaymentForDetails by remember { mutableStateOf<PaymentLogEntity?>(null) }
 
     val sortedBills = remember(bills) {
         bills.sortedWith(
@@ -99,61 +106,54 @@ fun RenterHistoryDialog(
         val list = mutableListOf<LedgerEntry>()
         bills.forEach { list.add(LedgerEntry.Bill(it)) }
         payments.forEach { list.add(LedgerEntry.Payment(it)) }
-        list.sortWith { a, b ->
-            val (cycleA, isPaymentA, idA) = when (a) {
-                is LedgerEntry.Bill -> {
-                    val idx = sortedBills.indexOf(a.billEntity)
-                    val cycle = if (idx >= 0) idx + 1 else 1
-                    Triple(cycle, 0, a.billEntity.id)
-                }
-                is LedgerEntry.Payment -> {
-                    val p = a.paymentEntity
-                    val linkedBill = if (p.billId != null) {
-                        sortedBills.find { it.id == p.billId }
-                    } else {
-                        val pIdx = sortedPayments.indexOf(p)
-                        if (pIdx in sortedBills.indices) sortedBills[pIdx] else null
-                    }
-                    val cycle = if (linkedBill != null) {
-                        sortedBills.indexOf(linkedBill) + 1
-                    } else {
-                        val pIdx = sortedPayments.indexOf(p)
-                        if (pIdx >= 0) pIdx + 1 else 1
-                    }
-                    Triple(cycle, 1, p.id)
-                }
-            }
 
-            val (cycleB, isPaymentB, idB) = when (b) {
-                is LedgerEntry.Bill -> {
-                    val idx = sortedBills.indexOf(b.billEntity)
-                    val cycle = if (idx >= 0) idx + 1 else 1
-                    Triple(cycle, 0, b.billEntity.id)
-                }
-                is LedgerEntry.Payment -> {
-                    val p = b.paymentEntity
-                    val linkedBill = if (p.billId != null) {
-                        sortedBills.find { it.id == p.billId }
-                    } else {
-                        val pIdx = sortedPayments.indexOf(p)
-                        if (pIdx in sortedBills.indices) sortedBills[pIdx] else null
-                    }
-                    val cycle = if (linkedBill != null) {
-                        sortedBills.indexOf(linkedBill) + 1
-                    } else {
-                        val pIdx = sortedPayments.indexOf(p)
-                        if (pIdx >= 0) pIdx + 1 else 1
-                    }
-                    Triple(cycle, 1, p.id)
-                }
-            }
-
-            if (cycleA != cycleB) {
-                cycleB.compareTo(cycleA)
-            } else if (isPaymentA != isPaymentB) {
-                isPaymentB.compareTo(isPaymentA)
+        fun getBillTime(b: BillEntity): Long {
+            val monthTime = RentBillingUtils.parseMonthYear(b.billMonthYear)?.timeInMillis
+            return if (monthTime != null && monthTime > 0L) {
+                monthTime
+            } else if (b.createdDate > 0L) {
+                b.createdDate
             } else {
-                idB.compareTo(idA)
+                b.id.toLong()
+            }
+        }
+
+        fun getEntryTime(entry: LedgerEntry): Long {
+            return when (entry) {
+                is LedgerEntry.Bill -> getBillTime(entry.billEntity)
+                is LedgerEntry.Payment -> {
+                    val p = entry.paymentEntity
+                    val linkedBill = if (p.billId != null) {
+                        sortedBills.find { it.id == p.billId }
+                    } else {
+                        null
+                    }
+                    if (linkedBill != null) {
+                        maxOf(p.paymentDate, getBillTime(linkedBill))
+                    } else {
+                        p.paymentDate
+                    }
+                }
+            }
+        }
+
+        list.sortWith { a, b ->
+            val timeA = getEntryTime(a)
+            val timeB = getEntryTime(b)
+
+            if (timeA != timeB) {
+                timeB.compareTo(timeA) // Descending: latest event on top (#1)
+            } else {
+                // If timestamps match, Payment is newer than Bill (payment happens after bill generation)
+                val typeA = if (a is LedgerEntry.Payment) 1 else 0
+                val typeB = if (b is LedgerEntry.Payment) 1 else 0
+                if (typeA != typeB) {
+                    typeB.compareTo(typeA)
+                } else {
+                    val idA = if (a is LedgerEntry.Bill) a.billEntity.id else (a as LedgerEntry.Payment).paymentEntity.id
+                    val idB = if (b is LedgerEntry.Bill) b.billEntity.id else (b as LedgerEntry.Payment).paymentEntity.id
+                    idB.compareTo(idA)
+                }
             }
         }
         list
@@ -369,7 +369,7 @@ fun RenterHistoryDialog(
                             .fillMaxWidth()
                             .testTag("rent_bill_details_box"),
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFDADDDE)),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
                     ) {
@@ -402,12 +402,39 @@ fun RenterHistoryDialog(
                             HorizontalDivider(color = Color(0xFFF1F5F9))
 
                             // Breakdown Lines
+                            val dueBreakdown = remember(renter, bills) {
+                                RentBillingUtils.getRenterDueBreakdown(renter, bills)
+                            }
                             val pendingAdvance = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
                             val rentDue = if (latestBill == null) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+                            val advanceCredit = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
                             val totalPayable = if (latestBill == null) {
                                 pendingAdvance
                             } else {
                                 rentDue + pendingAdvance
+                            }
+
+                            if (advanceCredit > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = AdvancePurpleBg,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, AdvancePurpleBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("Advance / Credit Balance", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AdvancePurple)
+                                            Text("Will auto-adjust in next month bill", fontSize = 11.sp, color = Slate600)
+                                        }
+                                        Text("₹${"%,.0f".format(advanceCredit)}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AdvancePurple)
+                                    }
+                                }
                             }
 
                             if (latestBill == null) {
@@ -507,6 +534,43 @@ fun RenterHistoryDialog(
                                 )
                             }
 
+                            if (dueBreakdown.rentDue > 0 && dueBreakdown.utilityDue > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFEEF2FF),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("🏠 Rent Due:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF3730A3))
+                                            Text("₹${"%,.0f".format(dueBreakdown.rentDue)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3730A3))
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFFEF3C7),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("⚡ Power Due:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF92400E))
+                                            Text("₹${"%,.0f".format(dueBreakdown.utilityDue)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                        }
+                                    }
+                                }
+                            }
+
                             // Subtext Status line
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -526,6 +590,7 @@ fun RenterHistoryDialog(
                                     )
                                     Text(
                                         text = when {
+                                            advanceCredit > 0 -> "Advance Credit: ₹${"%,.0f".format(advanceCredit)} (Next bill me adjust hoga)"
                                             totalPayable <= 0 -> "Sab clear hai (Settled)"
                                             latestBill == null && pendingAdvance > 0 -> "Advance baaki hai (Due: ₹${"%,.0f".format(pendingAdvance)})"
                                             pendingAdvance > 0 && rentDue <= 0 -> "Advance baaki hai (Due: ₹${"%,.0f".format(pendingAdvance)})"
@@ -610,7 +675,7 @@ fun RenterHistoryDialog(
                             }
                         }
 
-                        // 2. SMS Blue Logo Button
+                        // 2. SMS Button
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -618,7 +683,7 @@ fun RenterHistoryDialog(
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { sendSmsReminder() }
                                 .testTag("sms_reminder_btn"),
-                            color = Color(0xFF2563EB),
+                            color = Color(0xFF8AAAF4),
                             shadowElevation = 2.dp
                         ) {
                             Row(
@@ -629,13 +694,13 @@ fun RenterHistoryDialog(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Message,
                                     contentDescription = "SMS Reminder",
-                                    tint = Color.White,
+                                    tint = Color(0xFF0F172A),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "SMS",
-                                    color = Color.White,
+                                    color = Color(0xFF0F172A),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     maxLines = 1
@@ -688,7 +753,7 @@ fun RenterHistoryDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "हिसाब किताब (Transaction Log)",
+                            text = if (isHindi) "हिसाब किताब (Transaction Log)" else "Transaction Log",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
@@ -706,10 +771,10 @@ fun RenterHistoryDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp)
-                                .background(Color.White, RoundedCornerShape(12.dp)),
+                                .background(Color(0xFFDADDDE), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("No transaction history recorded yet.", color = Slate700, fontSize = 13.sp)
+                            Text(if (isHindi) "कोई लेन-देन इतिहास दर्ज नहीं है।" else "No transaction history recorded yet.", color = Slate700, fontSize = 13.sp)
                         }
                     } else {
                         LazyColumn(
@@ -718,15 +783,45 @@ fun RenterHistoryDialog(
                                 .weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(ledgerEntries) { entry ->
+                            itemsIndexed(ledgerEntries) { index, entry ->
+                                val serialNo = index + 1
                                 when (entry) {
                                     is LedgerEntry.Bill -> {
                                         val bill = entry.billEntity
+                                        val isUtilityOnly = bill.billType == "UTILITY_ONLY"
+                                        val isRentOnly = bill.billType == "RENT_ONLY"
+
+                                        val cardBorderColor = when {
+                                            isUtilityOnly -> Color(0xFFFDE68A)
+                                            isRentOnly -> Color(0xFFC7D2FE)
+                                            else -> Color(0xFFFCA5A5)
+                                        }
+
+                                        val iconBg = when {
+                                            isUtilityOnly -> Color(0xFFFEF3C7)
+                                            isRentOnly -> Color(0xFFEEF2FF)
+                                            else -> RentDueRedBg
+                                        }
+
+                                        val iconColor = when {
+                                            isUtilityOnly -> Color(0xFFD97706)
+                                            isRentOnly -> Color(0xFF4F46E5)
+                                            else -> RentDueRed
+                                        }
+
+                                        val iconVector = when {
+                                            isUtilityOnly -> Icons.Default.Bolt
+                                            isRentOnly -> Icons.Default.Home
+                                            else -> Icons.Default.Receipt
+                                        }
+
                                         Card(
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                                            modifier = Modifier.fillMaxWidth()
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFDADDDE)),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedBillForDetails = bill }
                                         ) {
                                             Row(
                                                 modifier = Modifier
@@ -744,20 +839,27 @@ fun RenterHistoryDialog(
                                                         modifier = Modifier
                                                             .size(36.dp)
                                                             .clip(CircleShape)
-                                                            .background(RentDueRedBg),
+                                                            .background(iconBg),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Default.Receipt,
+                                                            imageVector = iconVector,
                                                             contentDescription = null,
-                                                            tint = RentDueRed,
+                                                            tint = iconColor,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     }
                                                     Column(modifier = Modifier.weight(1f, fill = false)) {
-                                                        val shortMonth = formatShortMonthYear(bill.billMonthYear)
+                                                        val titleText = when {
+                                                            isUtilityOnly -> if (isHindi) "⚡ बिजली बिल" else "⚡ Electricity Bill"
+                                                            isRentOnly -> if (isHindi) "🏠 कमरा किराया (${formatShortMonthYear(bill.billMonthYear)})" else "🏠 Room Rent (${formatShortMonthYear(bill.billMonthYear)})"
+                                                            else -> {
+                                                                val shortMonth = formatShortMonthYear(bill.billMonthYear)
+                                                                if (shortMonth.isNotBlank()) (if (isHindi) "बिल जनरेट ($shortMonth)" else "Bill Generated ($shortMonth)") else (if (isHindi) "बिल जनरेट" else "Bill Generated")
+                                                            }
+                                                        }
                                                         Text(
-                                                            text = if (shortMonth.isNotBlank()) "Bill Generated ($shortMonth)" else "Bill Generated",
+                                                            text = titleText,
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 14.sp,
                                                             color = Slate900,
@@ -765,7 +867,15 @@ fun RenterHistoryDialog(
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                         val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
-                                                        val periodSub = if (bill.billingPeriod.isNotBlank()) "Cycle: ${bill.billingPeriod}" else "Rent: ₹${"%.0f".format(bill.rentAmount)} | Elec: ₹${"%.0f".format(bill.electricityCost)}"
+                                                        val periodSub = when {
+                                                            isUtilityOnly -> {
+                                                                val meterStr = if (bill.currentElectricityMeter > 0) "Reading: ${bill.previousElectricityMeter}→${bill.currentElectricityMeter} (${bill.electricityUnits} u)" else "${bill.electricityUnits} units"
+                                                                "$meterStr | ₹${"%.0f".format(bill.electricityCost + bill.waterCharge)}"
+                                                            }
+                                                            isRentOnly -> "Rent: ₹${"%.0f".format(bill.rentAmount)}"
+                                                            bill.billingPeriod.isNotBlank() -> "Cycle: ${bill.billingPeriod}"
+                                                            else -> "Rent: ₹${"%.0f".format(bill.rentAmount)} | Elec: ₹${"%.0f".format(bill.electricityCost)}"
+                                                        }
                                                         Text(
                                                             text = dateStr,
                                                             fontSize = 11.sp,
@@ -780,25 +890,36 @@ fun RenterHistoryDialog(
                                                         )
                                                     }
                                                 }
-                                                Column(
-                                                    horizontalAlignment = Alignment.End,
-                                                    modifier = Modifier.padding(start = 8.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    val currentBillNet = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
-                                                    val consolidatedBill = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
-                                                    Text(
-                                                        text = "+₹${"%,.0f".format(consolidatedBill)}",
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        fontSize = 15.sp,
-                                                        color = RentDueRed,
-                                                        maxLines = 1
-                                                    )
-                                                    Text(
-                                                        text = "✓ Billed",
-                                                        fontSize = 11.sp,
-                                                        color = RentDueRed,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1
+                                                    Column(
+                                                        horizontalAlignment = Alignment.End,
+                                                        modifier = Modifier.padding(start = 8.dp)
+                                                    ) {
+                                                        val currentBillNet = (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge - bill.advanceAdjusted).coerceAtLeast(0.0)
+                                                        val consolidatedBill = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
+                                                        Text(
+                                                            text = "+₹${"%,.0f".format(consolidatedBill)}",
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontSize = 15.sp,
+                                                            color = if (isUtilityOnly) Color(0xFFD97706) else RentDueRed,
+                                                            maxLines = 1
+                                                        )
+                                                        Text(
+                                                            text = if (bill.status == "PAID") "✓ PAID" else "✓ Billed",
+                                                            fontSize = 11.sp,
+                                                            color = if (bill.status == "PAID") RentPaidGreen else (if (isUtilityOnly) Color(0xFFD97706) else RentDueRed),
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Default.ChevronRight,
+                                                        contentDescription = if (isHindi) "विवरण देखें" else "View Details",
+                                                        tint = Color(0xFF64748B),
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
@@ -809,9 +930,11 @@ fun RenterHistoryDialog(
                                         val payment = entry.paymentEntity
                                         Card(
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFDADDDE)),
                                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedPaymentForDetails = payment }
                                         ) {
                                             Row(
                                                 modifier = Modifier
@@ -841,13 +964,13 @@ fun RenterHistoryDialog(
                                                     }
                                                     Column(modifier = Modifier.weight(1f, fill = false)) {
                                                         Text(
-                                                             text = "Rent Paid (${payment.paymentMode})",
-                                                             fontWeight = FontWeight.Bold,
-                                                             fontSize = 14.sp,
-                                                             color = Slate900,
-                                                             maxLines = 1,
-                                                             overflow = TextOverflow.Ellipsis
-                                                         )
+                                                            text = "Rent Paid (${payment.paymentMode})",
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 14.sp,
+                                                            color = Slate900,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                         val paymentDateStr = if (payment.paymentDateFormatted.isNotBlank()) {
                                                             payment.paymentDateFormatted
                                                         } else {
@@ -872,7 +995,7 @@ fun RenterHistoryDialog(
                                                                     RentBillingUtils.calculateBillingPeriod(renter, linkedBill.billMonthYear).periodDisplay
                                                                 }
                                                             } else if (payment.remarks.contains("Advance", ignoreCase = true) || payment.remarks.contains("Security", ignoreCase = true) || payment.remarks.contains("डिपॉजिट", ignoreCase = true)) {
-                                                                "Advance / Security Deposit (सिक्योरिटी)"
+                                                                if (isHindi) "एडवांस / सिक्योरिटी डिपॉजिट" else "Advance / Security Deposit"
                                                             } else {
                                                                 val pIdx = sortedPayments.indexOf(payment).coerceAtLeast(0)
                                                                 val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
@@ -947,6 +1070,12 @@ fun RenterHistoryDialog(
                                                             modifier = Modifier.size(18.dp)
                                                         )
                                                     }
+                                                    Icon(
+                                                        imageVector = Icons.Default.ChevronRight,
+                                                        contentDescription = if (isHindi) "पेमेंट विवरण देखें" else "View Payment Details",
+                                                        tint = Color(0xFF64748B),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
                                                 }
                                             }
                                         }
@@ -1103,99 +1232,230 @@ fun RenterHistoryDialog(
                                     color = Slate900
                                 )
 
-                                if (renter.familyAadharPhotoUri != null) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    val isPdfDoc = FileCompressionUtils.isPdf(context, renter.familyAadharPhotoUri)
-                                    if (isPdfDoc) {
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { fullscreenImageUri = renter.familyAadharPhotoUri },
-                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
-                                        ) {
-                                            Row(
+                                if (renter.familyAadharPhotoUri != null || renter.familyAadharBackPhotoUri != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        // FRONT SIDE
+                                        if (renter.familyAadharPhotoUri != null) {
+                                            val isPdfDoc = FileCompressionUtils.isPdf(context, renter.familyAadharPhotoUri)
+                                            Card(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(16.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                    .clickable {
+                                                        fullscreenImageUri = renter.familyAadharPhotoUri
+                                                        fullscreenSecondaryImageUri = renter.familyAadharBackPhotoUri
+                                                        fullscreenInitialTab = 0
+                                                        fullscreenImageTitle = "Aadhaar Front Side"
+                                                    },
+                                                colors = CardDefaults.cardColors(containerColor = if (isPdfDoc) Color(0xFFFEF2F2) else Color(0xFF0F172A)),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isPdfDoc) Color(0xFFFCA5A5) else Color(0xFF334155))
                                             ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.PictureAsPdf,
-                                                        contentDescription = "PDF",
-                                                        tint = Color(0xFFDC2626),
-                                                        modifier = Modifier.size(32.dp)
-                                                    )
-                                                    Column {
-                                                        Text(
-                                                            text = "Aadhaar Card (PDF Document)",
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Color(0xFF991B1B)
-                                                        )
-                                                        Text(
-                                                            text = "Size < 500 KB • Stored in Cloud Storage",
-                                                            fontSize = 11.sp,
-                                                            color = Color(0xFFB91C1C)
-                                                        )
+                                                if (isPdfDoc) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.PictureAsPdf,
+                                                                contentDescription = "PDF",
+                                                                tint = Color(0xFFDC2626),
+                                                                modifier = Modifier.size(28.dp)
+                                                            )
+                                                            Column {
+                                                                Text(
+                                                                    text = "Front Side (Aadhaar PDF)",
+                                                                    fontSize = 13.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = Color(0xFF991B1B)
+                                                                )
+                                                                Text(
+                                                                    text = "Contains photo / multi-page support",
+                                                                    fontSize = 11.sp,
+                                                                    color = Color(0xFFB91C1C)
+                                                                )
+                                                            }
+                                                        }
+                                                        Surface(
+                                                            color = Color(0xFFDC2626),
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "View PDF",
+                                                                color = Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                Surface(
-                                                    color = Color(0xFFDC2626),
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "View PDF",
-                                                        color = Color.White,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(130.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = renter.familyAadharPhotoUri,
+                                                            contentDescription = "Aadhaar Front Photo",
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .padding(6.dp),
+                                                            contentScale = ContentScale.Fit
+                                                        )
+                                                        Surface(
+                                                            color = Color.Black.copy(alpha = 0.7f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopStart)
+                                                                .padding(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "1. Front Side (आगे का भाग)",
+                                                                color = Color.White,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            color = Color.Black.copy(alpha = 0.65f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "🔍 Tap to view full screen",
+                                                                color = Color.White,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    } else {
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(150.dp)
-                                                .clickable { fullscreenImageUri = renter.familyAadharPhotoUri },
-                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF334155))
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentAlignment = Alignment.Center
+
+                                        // BACK SIDE
+                                        if (renter.familyAadharBackPhotoUri != null) {
+                                            val isBackPdfDoc = FileCompressionUtils.isPdf(context, renter.familyAadharBackPhotoUri)
+                                            Card(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        fullscreenImageUri = renter.familyAadharPhotoUri ?: renter.familyAadharBackPhotoUri
+                                                        fullscreenSecondaryImageUri = if (renter.familyAadharPhotoUri != null) renter.familyAadharBackPhotoUri else null
+                                                        fullscreenInitialTab = if (renter.familyAadharPhotoUri != null) 1 else 0
+                                                        fullscreenImageTitle = "Aadhaar Back Side"
+                                                    },
+                                                colors = CardDefaults.cardColors(containerColor = if (isBackPdfDoc) Color(0xFFFEF2F2) else Color(0xFF0F172A)),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isBackPdfDoc) Color(0xFFFCA5A5) else Color(0xFF334155))
                                             ) {
-                                                AsyncImage(
-                                                    model = renter.familyAadharPhotoUri,
-                                                    contentDescription = "Aadhar Card Photo",
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .padding(6.dp),
-                                                    contentScale = ContentScale.Fit
-                                                )
-                                                Surface(
-                                                    color = Color.Black.copy(alpha = 0.65f),
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "🔍 Tap to view full screen",
-                                                        color = Color.White,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
+                                                if (isBackPdfDoc) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.PictureAsPdf,
+                                                                contentDescription = "PDF",
+                                                                tint = Color(0xFFDC2626),
+                                                                modifier = Modifier.size(28.dp)
+                                                            )
+                                                            Column {
+                                                                Text(
+                                                                    text = "Back Side (Aadhaar PDF - Address)",
+                                                                    fontSize = 13.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = Color(0xFF991B1B)
+                                                                )
+                                                                Text(
+                                                                    text = "Permanent address verification document",
+                                                                    fontSize = 11.sp,
+                                                                    color = Color(0xFFB91C1C)
+                                                                )
+                                                            }
+                                                        }
+                                                        Surface(
+                                                            color = Color(0xFFDC2626),
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "View PDF",
+                                                                color = Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(130.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = renter.familyAadharBackPhotoUri,
+                                                            contentDescription = "Aadhaar Back Photo",
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .padding(6.dp),
+                                                            contentScale = ContentScale.Fit
+                                                        )
+                                                        Surface(
+                                                            color = Color.Black.copy(alpha = 0.7f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopStart)
+                                                                .padding(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "2. Back Side (पीछे का पता)",
+                                                                color = Color.White,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            color = Color.Black.copy(alpha = 0.65f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "🔍 Tap to view full screen",
+                                                                color = Color.White,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1221,7 +1481,7 @@ fun RenterHistoryDialog(
 
                                             Card(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                                colors = CardDefaults.cardColors(containerColor = Color(0xFFDADDDE)),
                                                 shape = RoundedCornerShape(8.dp),
                                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
                                             ) {
@@ -1560,8 +1820,833 @@ fun RenterHistoryDialog(
     fullscreenImageUri?.let { previewUri ->
         FullscreenImageViewerDialog(
             imageModel = previewUri,
+            secondaryImageModel = fullscreenSecondaryImageUri,
             title = fullscreenImageTitle,
-            onDismiss = { fullscreenImageUri = null }
+            initialTab = fullscreenInitialTab,
+            onDismiss = {
+                fullscreenImageUri = null
+                fullscreenSecondaryImageUri = null
+                fullscreenInitialTab = 0
+            }
         )
+    }
+
+    selectedBillForDetails?.let { bill ->
+        val isUtilityOnly = bill.billType == "UTILITY_ONLY"
+        val currentBillNet = (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge - bill.advanceAdjusted).coerceAtLeast(0.0)
+        val consolidatedTotal = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
+        val unpaidBalance = (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
+        val billDateStr = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
+
+        Dialog(
+            onDismissRequest = { selectedBillForDetails = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 440.dp)
+                    .wrapContentHeight(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 10.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isUtilityOnly) Color(0xFFFEF3C7) else Color(0xFFEFF6FF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isUtilityOnly) Icons.Default.Bolt else Icons.Default.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = if (isUtilityOnly) Color(0xFFD97706) else Color(0xFF2563EB),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (isHindi) "बिल विवरण" else "Bill Details",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                                Text(
+                                    text = "${renter.fullName} • Room ${renter.roomNumber}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { selectedBillForDetails = null },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Slate700)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Bill Meta Info Card (Period, Date & Status)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "बिलिंग साइकिल / महीना:" else "Billing Cycle / Month:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = bill.billingPeriod.ifBlank { bill.billMonthYear },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "बिल जनरेट तारीख:" else "Bill Generated Date:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = billDateStr,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Slate900
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "स्थिति (Status):" else "Status:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (bill.status == "PAID") Color(0xFFDCFCE7) else Color(0xFFFEE2E2)
+                                ) {
+                                    Text(
+                                        text = if (bill.status == "PAID") (if (isHindi) "✓ चुकता (PAID)" else "✓ PAID") else (if (isHindi) "बकाया (UNPAID)" else "UNPAID"),
+                                        color = if (bill.status == "PAID") Color(0xFF15803D) else Color(0xFFB91C1C),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Electricity Readings Box (only if electricity cost or reading > 0)
+                    if (bill.electricityCost > 0 || bill.currentElectricityMeter > 0 || bill.electricityUnits > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFFFFBEB),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = if (isHindi) "बिजली मीटर विवरण (Electricity Meter)" else "Electricity Meter Readings",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF92400E)
+                                    )
+                                }
+                                HorizontalDivider(color = Color(0xFFFDE68A))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(text = if (isHindi) "पिछली रीडिंग" else "Previous Reading", fontSize = 11.sp, color = Color(0xFF78350F))
+                                        Text(text = "${bill.previousElectricityMeter}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                    }
+                                    Text("→", fontSize = 18.sp, color = Color(0xFFD97706), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(text = if (isHindi) "वर्तमान रीडिंग" else "Current Reading", fontSize = 11.sp, color = Color(0xFF78350F))
+                                        Text(text = "${bill.currentElectricityMeter}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "कुल खपत (Consumed Units):" else "Units Consumed:",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF78350F)
+                                    )
+                                    Text(
+                                        text = "${bill.electricityUnits} Units",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF92400E)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    // Financial Itemized Breakdown
+                    Text(
+                        text = if (isHindi) "खर्च का ब्यौरा (Charges Breakdown)" else "Charges Breakdown",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate900,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!isUtilityOnly && bill.rentAmount > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "कमरा किराया (Room Rent)" else "Room Rent", fontSize = 12.sp, color = Slate700)
+                                    Text("₹${"%,.0f".format(bill.rentAmount)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                                }
+                            }
+                            if (bill.electricityCost > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "बिजली खर्च (${bill.electricityUnits} Units)" else "Electricity (${bill.electricityUnits} Units)", fontSize = 12.sp, color = Slate700)
+                                    Text("₹${"%,.0f".format(bill.electricityCost)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                                }
+                            }
+                            if (bill.waterCharge > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "पानी चार्ज (Water Charge)" else "Water Charge", fontSize = 12.sp, color = Slate700)
+                                    Text("₹${"%,.0f".format(bill.waterCharge)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                                }
+                            }
+                            if (bill.otherCharge > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    val otherLabel = if (bill.otherNote.isNotBlank()) "${if (isHindi) "अन्य" else "Other"} (${bill.otherNote})" else (if (isHindi) "अन्य चार्ज" else "Other Charges")
+                                    Text(otherLabel, fontSize = 12.sp, color = Slate700)
+                                    Text("₹${"%,.0f".format(bill.otherCharge)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                                }
+                            }
+                            if (bill.advanceAdjusted > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "एडवांस समायोजित (Advance Credit)" else "Advance Adjusted", fontSize = 12.sp, color = Color(0xFF15803D))
+                                    Text("- ₹${"%,.0f".format(bill.advanceAdjusted)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                }
+                            }
+                            if (bill.previousDueAmount > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "पिछला बकाया (Previous Due)" else "Previous Due", fontSize = 12.sp, color = RentDueRed)
+                                    Text("+ ₹${"%,.0f".format(bill.previousDueAmount)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
+                                }
+                            }
+
+                            HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 1.dp)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "कुल देय राशि (Total Bill):" else "Total Payable:",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                                Text(
+                                    text = "₹${"%,.0f".format(consolidatedTotal)}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF2563EB)
+                                )
+                            }
+
+                            if (bill.paidAmount > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "जमा की गई राशि (Paid):" else "Paid Amount:", fontSize = 12.sp, color = RentPaidGreen)
+                                    Text("₹${"%,.0f".format(bill.paidAmount)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RentPaidGreen)
+                                }
+                                if (unpaidBalance > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(if (isHindi) "बाकी बकाया (Balance Due):" else "Balance Due:", fontSize = 12.sp, color = RentDueRed)
+                                        Text("₹${"%,.0f".format(unpaidBalance)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RentDueRed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Close Button
+                    Button(
+                        onClick = { selectedBillForDetails = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            text = if (isHindi) "बंद करें (Close)" else "Close",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    selectedPaymentForDetails?.let { payment ->
+        val paymentDateStr = if (payment.paymentDateFormatted.isNotBlank()) {
+            payment.paymentDateFormatted
+        } else {
+            SimpleDateFormat("dd MMMM yyyy, hh:mm a", Locale.getDefault()).format(Date(payment.paymentDate))
+        }
+
+        val linkedBill = remember(payment, sortedBills) {
+            if (payment.billId != null) {
+                sortedBills.find { it.id == payment.billId }
+            } else {
+                null
+            }
+        }
+
+        val periodRangeText = remember(payment, sortedBills, sortedPayments, renter) {
+            if (linkedBill != null) {
+                if (linkedBill.billingPeriod.isNotBlank()) {
+                    linkedBill.billingPeriod
+                } else {
+                    RentBillingUtils.calculateBillingPeriod(renter, linkedBill.billMonthYear).periodDisplay
+                }
+            } else if (payment.remarks.contains("Advance", ignoreCase = true) || payment.remarks.contains("Security", ignoreCase = true) || payment.remarks.contains("डिपॉजिट", ignoreCase = true)) {
+                if (isHindi) "एडवांस / सिक्योरिटी डिपॉजिट" else "Advance / Security Deposit"
+            } else {
+                val pIdx = sortedPayments.indexOf(payment).coerceAtLeast(0)
+                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
+                val cycleCal = (moveInCal.clone() as Calendar).apply {
+                    add(Calendar.MONTH, pIdx)
+                }
+                val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
+                val dateFormat = SimpleDateFormat("d MMM yy", Locale.ENGLISH)
+
+                if (renter.rentCycleType == "MOVE_IN_DATE" && moveInDay > 1) {
+                    val startCal = (cycleCal.clone() as Calendar)
+                    val endCal = (startCal.clone() as Calendar).apply {
+                        add(Calendar.MONTH, 1)
+                    }
+                    "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                } else {
+                    val startCal = (cycleCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+                    val endCal = (startCal.clone() as Calendar).apply {
+                        add(Calendar.MONTH, 1)
+                        set(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    "${dateFormat.format(startCal.time)} - ${dateFormat.format(endCal.time)}"
+                }
+            }
+        }
+
+        val modeLabel = when (payment.paymentMode.uppercase()) {
+            "UPI" -> "UPI (PhonePe / GPay / Paytm)"
+            "CASH" -> if (isHindi) "कैश (नकद)" else "Cash"
+            "BANK_TRANSFER" -> if (isHindi) "बैंक ट्रांसफर (NEFT / IMPS)" else "Bank Transfer"
+            "CHEQUE" -> if (isHindi) "चेक (Cheque)" else "Cheque"
+            else -> payment.paymentMode
+        }
+
+        val modeIcon = when (payment.paymentMode.uppercase()) {
+            "UPI" -> Icons.Default.QrCodeScanner
+            "CASH" -> Icons.Default.Payments
+            "BANK_TRANSFER" -> Icons.Default.AccountBalance
+            "CHEQUE" -> Icons.Default.Description
+            else -> Icons.Default.CheckCircle
+        }
+
+        Dialog(
+            onDismissRequest = { selectedPaymentForDetails = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 440.dp)
+                    .wrapContentHeight(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 10.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(RentPaidGreenBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = RentPaidGreen,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (isHindi) "पेमेंट विवरण (रसीद)" else "Payment Receipt Details",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                                Text(
+                                    text = "${payment.renterName} • Room ${payment.roomNumber}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { selectedPaymentForDetails = null },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Slate700)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Amount Received Banner Card
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF0FDF4),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBBF7D0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isHindi) "जमा की गई राशि (Amount Received)" else "Amount Received",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF166534)
+                            )
+                            Text(
+                                text = "₹${"%,.0f".format(payment.amountPaid)}",
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RentPaidGreen
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFDCFCE7)
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "✓ भुगतान सत्यापित" else "✓ Verified & Recorded",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF15803D),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFE2E8F0)
+                                ) {
+                                    Text(
+                                        text = "#RCPT-${payment.id}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Slate700,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Payment Meta Information
+                    Text(
+                        text = if (isHindi) "लेनदेन की जानकारी (Transaction Info)" else "Transaction Information",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate900,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Date
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "भुगतान तारीख:" else "Payment Date:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = paymentDateStr,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                            }
+
+                            // Payment Mode
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "भुगतान का माध्यम (Mode):" else "Payment Mode:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = modeIcon,
+                                        contentDescription = null,
+                                        tint = Color(0xFF2563EB),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = modeLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                }
+                            }
+
+                            // Cycle / Period
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "किराया अवधि (Cycle):" else "Billing Cycle / Period:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = periodRangeText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Slate900
+                                )
+                            }
+
+                            // Remarks
+                            if (payment.remarks.isNotBlank()) {
+                                HorizontalDivider(color = Color(0xFFE2E8F0))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "टिप्पणी / नोट:" else "Note / Remarks:",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                    Text(
+                                        text = payment.remarks,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Slate800,
+                                        modifier = Modifier.widthIn(max = 200.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Linked Bill Section (if linked)
+                    if (linkedBill != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (isHindi) "संबंधित बिल का ब्यौरा (Linked Bill)" else "Linked Bill Summary",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate900,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEFF6FF),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "बिलिंग महीना:" else "Bill Month:",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E40AF)
+                                    )
+                                    Text(
+                                        text = linkedBill.billMonthYear,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1E3A8A)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "बिल की कुल राशि:" else "Bill Total Amount:",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E40AF)
+                                    )
+                                    Text(
+                                        text = "₹${"%,.0f".format(linkedBill.totalBillAmount)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1E3A8A)
+                                    )
+                                }
+                                if (linkedBill.electricityUnits > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "बिजली रीडिंग / यूनिट:" else "Electricity Units:",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "${linkedBill.electricityUnits} Units (₹${"%,.0f".format(linkedBill.electricityCost)})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                val remainingOnBill = (linkedBill.totalBillAmount - linkedBill.paidAmount).coerceAtLeast(0.0)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "बिल स्थिति:" else "Bill Status:",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E40AF)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (linkedBill.status == "PAID" || remainingOnBill <= 0.0) Color(0xFFDCFCE7) else Color(0xFFFEF3C7)
+                                    ) {
+                                        Text(
+                                            text = if (linkedBill.status == "PAID" || remainingOnBill <= 0.0) (if (isHindi) "✓ चुकता (PAID)" else "✓ Fully Cleared") else (if (isHindi) "आंशिक (बाकी: ₹${"%,.0f".format(remainingOnBill)})" else "Partial (Due: ₹${"%,.0f".format(remainingOnBill)})"),
+                                            color = if (linkedBill.status == "PAID" || remainingOnBill <= 0.0) Color(0xFF15803D) else Color(0xFFB45309),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Account balance context
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFF1F5F9),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isHindi) "वर्तमान कुल बकाया (Net Balance):" else "Current Total Due:",
+                                fontSize = 12.sp,
+                                color = Slate700,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (renter.currentDueBalance <= 0) (if (isHindi) "✓ कोई बकाया नहीं" else "✓ No Dues") else "₹${"%,.0f".format(renter.currentDueBalance)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (renter.currentDueBalance <= 0) RentPaidGreen else RentDueRed
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Buttons: Share Receipt & Close
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { sharePaymentReceipt(payment) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF16A34A)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF16A34A)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("popup_share_receipt_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                                tint = Color(0xFF16A34A),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isHindi) "रसीद शेयर" else "Receipt",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        Button(
+                            onClick = { selectedPaymentForDetails = null },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Text(
+                                text = if (isHindi) "बंद करें" else "Close",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

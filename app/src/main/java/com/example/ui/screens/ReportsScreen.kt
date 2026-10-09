@@ -1,39 +1,170 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.BillEntity
+import com.example.data.model.ExpenseEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.ui.theme.*
 import com.example.viewmodel.LedgerOverviewState
+import java.text.SimpleDateFormat
+import java.util.*
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(
     overviewState: LedgerOverviewState,
     recentPayments: List<PaymentLogEntity>,
+    bills: List<BillEntity> = emptyList(),
+    expenses: List<ExpenseEntity> = emptyList(),
     selectedLanguage: String = "EN",
-    onExportClick: () -> Unit = {}
+    onExportClick: () -> Unit = {},
+    onAddExpenseClick: () -> Unit = {}
 ) {
     val isHindi = selectedLanguage == "HI"
-
     val colors = AppTheme.colors
+    val context = LocalContext.current
+
+    // Active sub-tab: 0 = "Monthly P&L / Net Profit", 1 = "Electricity Audit", 2 = "Payment Activity"
+    var selectedSection by remember { mutableIntStateOf(0) }
+
+    // Generate month-year options (e.g. Current Month, previous 5 months, and "All Time")
+    val monthOptions = remember(bills, expenses, recentPayments) {
+        val monthSet = linkedSetOf<String>()
+        val cal = Calendar.getInstance()
+        val sdf = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+        
+        // Add current and recent 6 months
+        for (i in 0..5) {
+            val tempCal = Calendar.getInstance().apply { add(Calendar.MONTH, -i) }
+            monthSet.add(sdf.format(tempCal.time))
+        }
+        
+        // Also add any months present in bills or expenses
+        bills.forEach { b ->
+            if (b.billMonthYear.isNotBlank()) monthSet.add(b.billMonthYear)
+        }
+        
+        listOf("ALL_TIME") + monthSet.toList()
+    }
+
+    // Default to current month or ALL_TIME
+    val currentMonthStr = remember {
+        SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date())
+    }
+    var selectedMonthYear by remember {
+        mutableStateOf(if (monthOptions.contains(currentMonthStr)) currentMonthStr else "ALL_TIME")
+    }
+
+    // Helper to check if item belongs to chosen month
+    fun matchesMonth(dateMs: Long, monthYearName: String?): Boolean {
+        if (selectedMonthYear == "ALL_TIME") return true
+        if (monthYearName != null && monthYearName.equals(selectedMonthYear, ignoreCase = true)) return true
+        val cal = Calendar.getInstance().apply { timeInMillis = dateMs }
+        val itemMonth = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.time)
+        return itemMonth.equals(selectedMonthYear, ignoreCase = true)
+    }
+
+    // Filtered data for selected month
+    val monthBills = remember(bills, selectedMonthYear) {
+        bills.filter { b -> matchesMonth(b.createdDate, b.billMonthYear) }
+    }
+
+    val monthPayments = remember(recentPayments, selectedMonthYear) {
+        recentPayments.filter { p -> matchesMonth(p.paymentDate, null) }
+    }
+
+    val monthExpenses = remember(expenses, selectedMonthYear) {
+        expenses.filter { e -> matchesMonth(e.dateMs, null) }
+    }
+
+    // 1. INFLOW CALCULATIONS (आवक)
+    // Rent collections (from actual payment logs)
+    val rentCollectionFromPayments = monthPayments.sumOf { it.amountPaid }
+    // Electricity collected from bills
+    val electricityCollected = monthBills.sumOf { it.electricityCost }
+    val electricityUnitsTenant = monthBills.sumOf { it.electricityUnits }
+    val waterChargesCollected = monthBills.sumOf { it.waterCharge }
+    val otherChargesCollected = monthBills.sumOf { it.otherCharge }
+    
+    // Total Revenue collected in this period
+    val totalInflow = rentCollectionFromPayments + waterChargesCollected + otherChargesCollected
+
+    // 2. OUTFLOW CALCULATIONS (खर्च)
+    // Main meter electricity bill paid to govt
+    val mainMeterElectricityExpenses = monthExpenses.filter {
+        it.category.equals("Main Meter Electricity", ignoreCase = true) ||
+        it.category.contains("Main Meter", ignoreCase = true)
+    }
+    val govtElectricityBillPaid = mainMeterElectricityExpenses.sumOf { it.amount }
+
+    // Maintenance & other expenses
+    val otherExpenses = monthExpenses.filter {
+        !it.category.equals("Main Meter Electricity", ignoreCase = true) &&
+        !it.category.contains("Main Meter", ignoreCase = true)
+    }
+    val totalMaintenanceExpenses = otherExpenses.sumOf { it.amount }
+    val totalOutflow = govtElectricityBillPaid + totalMaintenanceExpenses
+
+    // 3. NET PROFIT & ELECTRICITY MARGIN
+    val netCashProfit = totalInflow - totalOutflow
+    val electricityMargin = electricityCollected - govtElectricityBillPaid
+    val isElectricitySurplus = electricityMargin >= 0
+
+    // WhatsApp share function
+    fun shareProfitSummary() {
+        val periodText = if (selectedMonthYear == "ALL_TIME") "All-Time Summary" else selectedMonthYear
+        val summaryText = buildString {
+            append("📊 *RENTAL NET PROFIT & P&L REPORT* 📊\n")
+            append("📅 Period: $periodText\n")
+            append("━━━━━━━━━━━━━━━━━━━━\n")
+            append("💰 *TOTAL INFLOW (कुल आवक): ₹${"%,.0f".format(totalInflow)}*\n")
+            append(" • Rent Collected: ₹${"%,.0f".format(rentCollectionFromPayments)}\n")
+            append(" • Sub-meter Electricity: ₹${"%,.0f".format(electricityCollected)} (${electricityUnitsTenant.toInt()} Units)\n")
+            if (waterChargesCollected > 0) append(" • Water/Amenities: ₹${"%,.0f".format(waterChargesCollected)}\n")
+            append("\n💸 *TOTAL EXPENSES (कुल खर्च): ₹${"%,.0f".format(totalOutflow)}*\n")
+            append(" • Govt Main Meter Bill: ₹${"%,.0f".format(govtElectricityBillPaid)}\n")
+            append(" • Maintenance/Repairs: ₹${"%,.0f".format(totalMaintenanceExpenses)}\n")
+            append("━━━━━━━━━━━━━━━━━━━━\n")
+            append("⚡ *Electricity Margin:* ${if (isElectricitySurplus) "+₹" else "-₹"}${"%,.0f".format(Math.abs(electricityMargin))} ")
+            append(if (isElectricitySurplus) "(Bachat / Surplus)\n" else "(Deficit / घाटा)\n")
+            append("━━━━━━━━━━━━━━━━━━━━\n")
+            append("🏆 *NET CASH PROFIT (शुद्ध मुनाफा): ₹${"%,.0f".format(netCashProfit)}*\n")
+            append("Generated via Smart Rent & Meter Manager")
+        }
+        val sendIntent = Intent().apply {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_TEXT, summaryText)
+            type = "text/plain"
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share P&L Summary"))
+    }
 
     Box(
         modifier = Modifier
@@ -41,207 +172,884 @@ fun ReportsScreen(
             .background(colors.background)
             .testTag("reports_screen")
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Header
-            Surface(color = colors.surfaceCard, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Header Top Bar
+            Surface(
+                color = colors.background,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isHindi) "लेजर रिपोर्ट और सारांश" else "Ledger Reports & Summary",
+                                text = if (isHindi) "मुनाफा और वित्तीय ऑडिट" else "Net Profit & Financial Audit",
                                 color = colors.textPrimary,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (isHindi) "वित्तीय अवलोकन और भुगतान रिकॉर्ड" else "Financial overview & collection records",
+                                text = if (isHindi) "शुद्ध बचत, बिजली बिल व खर्चों का विश्लेषण" else "P&L Statement, Electricity Audit & Logs",
                                 color = colors.textMuted,
                                 fontSize = 12.sp
                             )
                         }
 
-                        Button(
-                            onClick = onExportClick,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("reports_export_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // WhatsApp Share Button
+                            IconButton(
+                                onClick = { shareProfitSummary() },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF22C55E).copy(alpha = 0.15f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share",
+                                    tint = Color(0xFF16A34A),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            // Export Button
+                            Button(
+                                onClick = onExportClick,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF8AAAF4),
+                                    contentColor = Color(0xFF0F172A)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("reports_export_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.FileDownload,
                                     contentDescription = "Export",
-                                    tint = Color.White,
+                                    tint = Color(0xFF0F172A),
                                     modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (isHindi) "एक्सपोर्ट" else "Export",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = Color(0xFF0F172A)
                                 )
                             }
                         }
                     }
-                    HorizontalDivider(color = colors.border, thickness = 1.dp)
+
+                    // Month Selector Chips
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp)
+                    ) {
+                        items(monthOptions) { monthKey ->
+                            val isSelected = selectedMonthYear == monthKey
+                            val label = if (monthKey == "ALL_TIME") {
+                                if (isHindi) "पूरा समय (All Time)" else "All Time"
+                            } else {
+                                monthKey
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedMonthYear = monthKey },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF8AAAF4),
+                                    selectedLabelColor = Color(0xFF0F172A),
+                                    containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
+                                    labelColor = if (isSelected) Color(0xFF0F172A) else colors.textPrimary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = if (isSelected) Color(0xFF8AAAF4) else colors.border
+                                ),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                        }
+                    }
+
+                    // Sub-tab Navigation: [1. Net Profit P&L] [2. Electricity Audit] [3. Activity Log]
+                    TabRow(
+                        selectedTabIndex = selectedSection,
+                        containerColor = colors.surfaceCard,
+                        contentColor = AccentBlue,
+                        divider = { HorizontalDivider(color = colors.border) }
+                    ) {
+                        Tab(
+                            selected = selectedSection == 0,
+                            onClick = { selectedSection = 0 },
+                            text = {
+                                Text(
+                                    text = if (isHindi) "शुद्ध मुनाफा (P&L)" else "Net Profit (P&L)",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedSection == 0) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                        Tab(
+                            selected = selectedSection == 1,
+                            onClick = { selectedSection = 1 },
+                            text = {
+                                Text(
+                                    text = if (isHindi) "बिजली हिसाब (Power)" else "Electricity Audit",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedSection == 1) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                        Tab(
+                            selected = selectedSection == 2,
+                            onClick = { selectedSection = 2 },
+                            text = {
+                                Text(
+                                    text = if (isHindi) "रसीद लॉग (Logs)" else "Payment Logs",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedSection == 2) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                    }
                 }
             }
 
+            // Body Content based on Tab
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Financial Overview Summary Card
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Monthly Collection Summary",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = colors.textPrimary
+                when (selectedSection) {
+                    // TAB 0: MONTHLY NET PROFIT (P&L STATEMENT)
+                    0 -> {
+                        // Grand Hero Card: Net Cash Profit
+                        item {
+                            NetProfitHeroCard(
+                                netProfit = netCashProfit,
+                                totalInflow = totalInflow,
+                                totalOutflow = totalOutflow,
+                                selectedMonth = if (selectedMonthYear == "ALL_TIME") "All Time" else selectedMonthYear,
+                                isHindi = isHindi
                             )
+                        }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        // Detailed Cash Flow Breakdown (Inflow vs Outflow)
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                border = BorderStroke(1.dp, colors.border),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                ReportMetricBox(
-                                    title = "Total Outstanding",
-                                    value = "₹${"%,.0f".format(overviewState.totalRentDue)}",
-                                    color = colors.rentDueText,
-                                    bgColor = colors.rentDueBg,
-                                    borderColor = colors.rentDueBorder,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "आय और व्यय का विवरण" else "Cash Flow Breakdown",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            color = colors.textPrimary
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (colors.isDark) colors.surfaceVariant else Slate100
+                                        ) {
+                                            Text(
+                                                text = if (selectedMonthYear == "ALL_TIME") "All Time" else selectedMonthYear,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textMuted,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
 
-                                ReportMetricBox(
-                                    title = "Collected Month",
-                                    value = "₹${"%,.0f".format(overviewState.receivedThisMonth)}",
-                                    color = colors.rentPaidText,
-                                    bgColor = colors.rentPaidBg,
-                                    borderColor = colors.rentPaidBorder,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                                    HorizontalDivider(color = colors.border)
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                ReportMetricBox(
-                                    title = "Total Occupancy",
-                                    value = "${overviewState.activeRentersCount} / ${overviewState.totalRoomsCount} Rooms",
-                                    color = colors.textPrimary,
-                                    bgColor = if (colors.isDark) colors.surfaceVariant else Slate100,
-                                    borderColor = colors.border,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                    // 🟢 Inflows Section
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isHindi) "कुल आवक (Inflow)" else "Total Collections", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF16A34A))
+                                    }
 
-                                ReportMetricBox(
-                                    title = "Collection Rate",
-                                    value = "${"%.0f".format(overviewState.collectionPercentage)}%",
-                                    color = if (colors.isDark) Color(0xFF60A5FA) else AccentBlue,
-                                    bgColor = if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else AccentBlueBg,
-                                    borderColor = if (colors.isDark) Color(0xFF1D4ED8).copy(alpha = 0.4f) else Color(0xFFBFDBFE),
-                                    modifier = Modifier.weight(1f)
-                                )
+                                    BreakdownRow(
+                                        title = if (isHindi) "किराया कलेक्शन (Rent Received)" else "Rent Collected",
+                                        amount = rentCollectionFromPayments,
+                                        positive = true,
+                                        badge = "${monthPayments.size} Payments"
+                                    )
+                                    BreakdownRow(
+                                        title = if (isHindi) "किरायेदारों से बिजली वसूली (Sub-meters)" else "Tenant Electricity Recovered",
+                                        amount = electricityCollected,
+                                        positive = true,
+                                        badge = "${electricityUnitsTenant.toInt()} Units"
+                                    )
+                                    if (waterChargesCollected > 0) {
+                                        BreakdownRow(
+                                            title = if (isHindi) "पानी व अन्य शुल्क (Water/Other)" else "Water & Other Charges",
+                                            amount = waterChargesCollected + otherChargesCollected,
+                                            positive = true
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    HorizontalDivider(color = colors.border)
+
+                                    // 🔴 Outflows Section
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isHindi) "कुल खर्च (Expenses / Outflow)" else "Total Operational Expenses", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFDC2626))
+                                    }
+
+                                    BreakdownRow(
+                                        title = if (isHindi) "सरकारी बिजली बिल (Main Meter Govt Bill)" else "Govt Electricity Bill (Main Meter)",
+                                        amount = -govtElectricityBillPaid,
+                                        positive = false,
+                                        badge = if (govtElectricityBillPaid > 0) "Paid" else "No Bill Logged",
+                                        onAddClick = if (govtElectricityBillPaid == 0.0) onAddExpenseClick else null
+                                    )
+
+                                    BreakdownRow(
+                                        title = if (isHindi) "रखरखाव व मरम्मत (Maintenance & Repairs)" else "Maintenance, Plumbing & Repairs",
+                                        amount = -totalMaintenanceExpenses,
+                                        positive = false,
+                                        badge = "${otherExpenses.size} items"
+                                    )
+
+                                    HorizontalDivider(color = colors.border, thickness = 2.dp)
+
+                                    // Net Margin Total
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = if (isHindi) "शुद्ध बचत / मुनाफा (In Hand)" else "Net Take-Home Profit",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = if (isHindi) "सभी खर्चे निकालने के बाद" else "After clearing all bills & maintenance",
+                                                fontSize = 11.sp,
+                                                color = colors.textMuted
+                                            )
+                                        }
+
+                                        Text(
+                                            text = "₹${"%,.0f".format(netCashProfit)}",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 20.sp,
+                                            color = if (netCashProfit >= 0) Color(0xFF16A34A) else Color(0xFFDC2626)
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                // Recent Payment Log History Section
-                item {
-                    Text(
-                        text = "Recent Payment Activity Log",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = colors.textPrimary
-                    )
-                }
-
-                if (recentPayments.isEmpty()) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("No recent payment logs available.", color = colors.textMuted, fontSize = 13.sp)
-                        }
-                    }
-                } else {
-                    items(recentPayments.take(10), key = { it.id }) { payment ->
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        // Collection Performance Gauge Mini Card
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column {
+                                Column(modifier = Modifier.padding(16.dp)) {
                                     Text(
-                                        text = "${payment.renterName} (${payment.roomNumber})",
+                                        text = if (isHindi) "कमरों की स्थिति और पेंडिंग बकाया" else "Occupancy & Outstanding Summary",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         color = colors.textPrimary
                                     )
-                                    Text(
-                                        text = "Paid via ${payment.paymentMode} on ${payment.paymentDateFormatted}",
-                                        fontSize = 11.sp,
-                                        color = colors.textMuted
-                                    )
-                                    if (payment.remarks.isNotBlank()) {
-                                        Text(
-                                            text = "Note: ${payment.remarks}",
-                                            fontSize = 11.sp,
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        ReportMetricBox(
+                                            title = if (isHindi) "कुल बकाया (Due)" else "Outstanding Due",
+                                            value = "₹${"%,.0f".format(overviewState.totalRentDue)}",
+                                            color = colors.rentDueText,
+                                            bgColor = colors.rentDueBg,
+                                            borderColor = colors.rentDueBorder,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        ReportMetricBox(
+                                            title = if (isHindi) "कमरे भरे (Rooms)" else "Occupancy",
+                                            value = "${overviewState.activeRentersCount} / ${overviewState.totalRoomsCount}",
                                             color = colors.textPrimary,
-                                            fontWeight = FontWeight.Medium
+                                            bgColor = if (colors.isDark) colors.surfaceVariant else Slate100,
+                                            borderColor = colors.border,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
 
-                                Text(
-                                    text = "₹${"%,.0f".format(payment.amountPaid)}",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = colors.rentPaidText
-                                )
+                    // TAB 1: ELECTRICITY AUDIT (बिजली का असली हिसाब)
+                    1 -> {
+                        item {
+                            ElectricityReconciliationCard(
+                                electricityCollected = electricityCollected,
+                                govtBillPaid = govtElectricityBillPaid,
+                                electricityUnits = electricityUnitsTenant,
+                                margin = electricityMargin,
+                                isSurplus = isElectricitySurplus,
+                                isHindi = isHindi,
+                                onAddGovtBillClick = onAddExpenseClick
+                            )
+                        }
+
+                        item {
+                            Text(
+                                text = if (isHindi) "कमरा-वार बिजली बिल (Room-wise Submeters)" else "Room-wise Submeter Bills",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = colors.textPrimary
+                            )
+                        }
+
+                        val electricityBills = monthBills.filter { it.electricityCost > 0 || it.electricityUnits > 0 }
+                        if (electricityBills.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.surfaceCard,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Default.Bolt, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = if (isHindi) "इस अवधि में कोई सब-मीटर बिल नहीं मिला" else "No submeter electricity charges recorded for this period.",
+                                            color = colors.textMuted,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(electricityBills, key = { it.id }) { bill ->
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (colors.isDark) Color(0xFF854D0E).copy(alpha = 0.4f) else Color(0xFFFEF9C3),
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFFCA8A04), modifier = Modifier.size(20.dp))
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = "${bill.renterName} (Room ${bill.roomNumber})",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = colors.textPrimary
+                                                )
+                                                Text(
+                                                    text = "Meter: ${"%.0f".format(bill.previousElectricityMeter)} → ${"%.0f".format(bill.currentElectricityMeter)} (${"%.1f".format(bill.electricityUnits)} units)",
+                                                    fontSize = 11.sp,
+                                                    color = colors.textMuted
+                                                )
+                                            }
+                                        }
+
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "₹${"%,.0f".format(bill.electricityCost)}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = bill.status,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (bill.status == "PAID") Color(0xFF16A34A) else Color(0xFFDC2626)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 2: PAYMENT LOGS (रसीदें और इतिहास)
+                    2 -> {
+                        item {
+                            Text(
+                                text = if (isHindi) "हालिया प्राप्त भुगतान (Received Payments)" else "Recent Payment Activity Log",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = colors.textPrimary
+                            )
+                        }
+
+                        if (monthPayments.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "इस अवधि में कोई भुगतान लॉग नहीं मिला।" else "No payment logs available for this period.",
+                                        color = colors.textMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        } else {
+                            items(monthPayments.take(20), key = { it.id }) { payment ->
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "${payment.renterName} (${payment.roomNumber})",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Paid via ${payment.paymentMode} on ${payment.paymentDateFormatted}",
+                                                fontSize = 11.sp,
+                                                color = colors.textMuted
+                                            )
+                                            if (payment.remarks.isNotBlank()) {
+                                                Text(
+                                                    text = "Note: ${payment.remarks}",
+                                                    fontSize = 11.sp,
+                                                    color = colors.textPrimary,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "₹${"%,.0f".format(payment.amountPaid)}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            color = colors.rentPaidText
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NetProfitHeroCard(
+    netProfit: Double,
+    totalInflow: Double,
+    totalOutflow: Double,
+    selectedMonth: String,
+    isHindi: Boolean
+) {
+    val colors = AppTheme.colors
+    val isPositive = netProfit >= 0
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = if (colors.isDark) {
+                            if (isPositive) listOf(Color(0xFF064E3B).copy(alpha = 0.6f), colors.surfaceCard)
+                            else listOf(Color(0xFF7F1D1D).copy(alpha = 0.6f), colors.surfaceCard)
+                        } else {
+                            if (isPositive) listOf(Color(0xFFECFDF5), Color.White)
+                            else listOf(Color(0xFFFEF2F2), Color.White)
+                        }
+                    )
+                )
+                .border(
+                    1.dp,
+                    if (isPositive) Color(0xFF10B981).copy(alpha = 0.4f) else Color(0xFFEF4444).copy(alpha = 0.4f),
+                    RoundedCornerShape(20.dp)
+                )
+                .padding(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isPositive) Color(0xFF16A34A) else Color(0xFFDC2626),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPositive) Icons.Default.Savings else Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (isHindi) "महीने का शुद्ध मुनाफा (Net Cash In Hand)" else "Monthly Net Cash In-Hand",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textMuted
+                            )
+                            Text(
+                                text = selectedMonth,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
+
+                    // Status Pill
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isPositive) Color(0xFF22C55E).copy(alpha = 0.2f) else Color(0xFFEF4444).copy(alpha = 0.2f)
+                    ) {
+                        Text(
+                            text = if (isPositive) (if (isHindi) "लाभ (Profit)" else "Profit") else (if (isHindi) "घाटा (Loss)" else "Loss"),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isPositive) Color(0xFF15803D) else Color(0xFFB91C1C),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Big Net Profit Figure
+                Text(
+                    text = "₹${"%,.0f".format(netProfit)}",
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Black,
+                    color = if (isPositive) Color(0xFF16A34A) else Color(0xFFDC2626)
+                )
+
+                HorizontalDivider(color = colors.border)
+
+                // Mini Inflow vs Outflow Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(text = if (isHindi) "कुल आवक (Inflow)" else "Total Inflow", fontSize = 11.sp, color = colors.textMuted)
+                        Text(
+                            text = "+₹${"%,.0f".format(totalInflow)}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF16A34A)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(text = if (isHindi) "कुल खर्च (Expenses)" else "Total Expenses", fontSize = 11.sp, color = colors.textMuted)
+                        Text(
+                            text = "-₹${"%,.0f".format(totalOutflow)}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDC2626)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ElectricityReconciliationCard(
+    electricityCollected: Double,
+    govtBillPaid: Double,
+    electricityUnits: Double,
+    margin: Double,
+    isSurplus: Boolean,
+    isHindi: Boolean,
+    onAddGovtBillClick: () -> Unit
+) {
+    val colors = AppTheme.colors
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        border = BorderStroke(1.dp, colors.border),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFEF08A),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFF854D0E), modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = if (isHindi) "बिजली बिल ऑडिट व बचत" else "Electricity Bill Audit & Margin",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = if (isHindi) "सरकारी बिल vs किरायेदारों से वसूली" else "Govt meter bill vs tenant collections",
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+
+                if (govtBillPaid == 0.0) {
+                    TextButton(
+                        onClick = onAddGovtBillClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFFCA8A04))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = if (isHindi) "सरकारी बिल दर्ज करें" else "+ Add Govt Bill",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFCA8A04)
+                        )
+                    }
+                }
+            }
+
+            // Stats comparison grid
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Recovered from tenants
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE),
+                    border = BorderStroke(1.dp, if (colors.isDark) Color(0xFF334155) else Color(0xFFB0B7BA))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = if (isHindi) "किरायेदारों से वसूली" else "Tenant Collected",
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "₹${"%,.0f".format(electricityCollected)}",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "${"%.0f".format(electricityUnits)} units total",
+                            fontSize = 10.sp,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+
+                // Paid to govt
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (colors.isDark) Color(0xFF7F1D1D).copy(alpha = 0.3f) else Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.3f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = if (isHindi) "सरकारी बिल भरा" else "Govt Bill Paid",
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "₹${"%,.0f".format(govtBillPaid)}",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDC2626)
+                        )
+                        Text(
+                            text = if (govtBillPaid > 0) "Main meter" else "Not entered yet",
+                            fontSize = 10.sp,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+            }
+
+            // Margin Result Banner
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSurplus) Color(0xFF22C55E).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, if (isSurplus) Color(0xFF22C55E).copy(alpha = 0.3f) else Color(0xFFEF4444).copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (isSurplus) {
+                                if (isHindi) "⚡ बिजली में बचत / मुनाफा (Surplus)" else "⚡ Electricity Surplus (Bachat)"
+                            } else {
+                                if (isHindi) "⚠️ बिजली में घाटा (Deficit / जे़ब से लगा)" else "⚠️ Electricity Deficit (Loss)"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (isSurplus) Color(0xFF15803D) else Color(0xFFB91C1C)
+                        )
+                        Text(
+                            text = if (isSurplus) {
+                                if (isHindi) "किरायेदारों से आया पैसा सरकारी बिल से अधिक रहा।" else "Collections exceeded main meter bill amount."
+                            } else {
+                                if (isHindi) "सरकारी बिल ज्यादा आया, यूनिट रेट या लीकेज चेक करें।" else "Govt bill was higher. Review unit rate or power loss."
+                            },
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                    }
+
+                    Text(
+                        text = "${if (isSurplus) "+" else "-"}₹${"%,.0f".format(Math.abs(margin))}",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 18.sp,
+                        color = if (isSurplus) Color(0xFF15803D) else Color(0xFFB91C1C)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownRow(
+    title: String,
+    amount: Double,
+    positive: Boolean,
+    badge: String? = null,
+    onAddClick: (() -> Unit)? = null
+) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, fontSize = 13.sp, color = colors.textPrimary)
+            if (badge != null) {
+                Text(text = badge, fontSize = 11.sp, color = colors.textMuted)
+            }
+        }
+
+        if (onAddClick != null) {
+            TextButton(onClick = onAddClick, contentPadding = PaddingValues(0.dp)) {
+                Text("+ Add", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Text(
+                text = "${if (positive) "+" else "-"}₹${"%,.0f".format(Math.abs(amount))}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (positive) Color(0xFF16A34A) else Color(0xFFDC2626)
+            )
         }
     }
 }
@@ -253,7 +1061,7 @@ private fun ReportMetricBox(title: String, value: String, color: Color, bgColor:
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = bgColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

@@ -216,27 +216,30 @@ class RentRepository(private val rentDao: RentDao) {
                 )
             )
         } else {
-            // Rent / Bill Payment
-            val unpaidBills = rentDao.getUnpaidBillsForRenter(renterId)
+            // Rent / Utility / Bill Payment
+            val rawUnpaidBills = rentDao.getUnpaidBillsForRenter(renterId)
+            val unpaidBills = when (paymentCategory.uppercase(Locale.ROOT)) {
+                "ELECTRICITY" -> rawUnpaidBills.sortedWith(
+                    compareByDescending<BillEntity> { it.billType == "UTILITY_ONLY" }
+                        .thenByDescending { it.electricityCost > 0 }
+                        .thenBy { it.id }
+                )
+                "RENT" -> rawUnpaidBills.sortedWith(
+                    compareByDescending<BillEntity> { it.billType == "RENT_ONLY" }
+                        .thenByDescending { it.rentAmount > 0 }
+                        .thenBy { it.id }
+                )
+                else -> rawUnpaidBills.sortedWith(
+                    compareByDescending<BillEntity> { it.billType == "RENT_ONLY" || it.rentAmount > 0 }
+                        .thenBy { it.id }
+                )
+            }
             val targetBillId = unpaidBills.firstOrNull()?.id ?: rentDao.getBillsForRenterList(renterId).maxByOrNull { it.id }?.id
-
-            val paymentLog = PaymentLogEntity(
-                renterId = renter.id,
-                renterName = renter.fullName,
-                roomNumber = renter.roomNumber,
-                amountPaid = amount,
-                paymentMode = paymentMode,
-                paymentDate = paymentDateMs,
-                paymentDateFormatted = dateStr,
-                billId = targetBillId,
-                remarks = if (remarks.isNotBlank()) remarks else "Room Rent Payment"
-            )
-            rentDao.insertPayment(paymentLog)
 
             var unallocated = amount
             for (b in unpaidBills) {
                 if (unallocated <= 0.0) break
-                val due = b.totalBillAmount - b.paidAmount
+                val due = (b.totalBillAmount - b.paidAmount).coerceAtLeast(0.0)
                 if (unallocated >= due) {
                     val updatedBill = b.copy(paidAmount = b.totalBillAmount, status = "PAID")
                     rentDao.updateBill(updatedBill)
@@ -248,10 +251,26 @@ class RentRepository(private val rentDao: RentDao) {
                 }
             }
 
-            // Recalculate currentDueBalance strictly from all remaining unpaid bills
+            // Recalculate currentDueBalance accurately
+            val priorDue = renter.currentDueBalance.coerceAtLeast(0.0)
             val allRenterBills = rentDao.getBillsForRenterList(renterId)
             val remainingUnpaidSum = allRenterBills.sumOf { (it.totalBillAmount - it.paidAmount).coerceAtLeast(0.0) }
-            val newBalance = if (allRenterBills.isEmpty()) 0.0 else remainingUnpaidSum
+
+            val newBalance = if (amount >= priorDue && priorDue > 0.0) {
+                // If user paid the full balance (or more), clear remaining dues to 0 (or advance credit)
+                if (amount > priorDue) {
+                    val surplus = amount - priorDue
+                    val existingAdvance = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
+                    -(existingAdvance + surplus)
+                } else {
+                    0.0
+                }
+            } else if (unallocated > 0.0) {
+                val existingAdvance = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
+                -(existingAdvance + unallocated)
+            } else {
+                if (allRenterBills.isEmpty()) 0.0 else maxOf(0.0, priorDue - amount)
+            }
 
             // If balance is <= 0, ensure all bills are marked PAID
             if (newBalance <= 0.0) {
@@ -262,23 +281,70 @@ class RentRepository(private val rentDao: RentDao) {
                 }
             }
 
+            val defaultTitle = when (paymentCategory.uppercase(Locale.ROOT)) {
+                "ELECTRICITY" -> "⚡ Electricity Bill Payment"
+                "RENT" -> "🏠 Room Rent Payment"
+                else -> "Room Rent & Bill Payment"
+            }
+
+            val finalRemarks = when {
+                remarks.isNotBlank() -> remarks
+                unallocated > 0.0 -> "$defaultTitle (₹${"%,.0f".format(unallocated)} Advance Credit)"
+                else -> defaultTitle
+            }
+
+            val paymentLog = PaymentLogEntity(
+                renterId = renter.id,
+                renterName = renter.fullName,
+                roomNumber = renter.roomNumber,
+                amountPaid = amount,
+                paymentMode = paymentMode,
+                paymentDate = paymentDateMs,
+                paymentDateFormatted = dateStr,
+                billId = targetBillId,
+                remarks = finalRemarks
+            )
+            rentDao.insertPayment(paymentLog)
+
             rentDao.updateRenter(renter.copy(currentDueBalance = newBalance))
         }
     }
 
     suspend fun generateBill(bill: BillEntity): Long {
-        val generatedId = rentDao.insertBill(bill)
-        // Increase balance for renter and update latest meter reading
         val renter = rentDao.getRenterById(bill.renterId)
+        val netCurrentBillCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
+        val availableAdvance = if (renter != null && renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
+        val advanceToAdjust = if (bill.advanceAdjusted > 0.0) {
+            bill.advanceAdjusted
+        } else {
+            minOf(availableAdvance, netCurrentBillCharges)
+        }
+        val netPayable = (netCurrentBillCharges - advanceToAdjust).coerceAtLeast(0.0)
+        val billStatus = if (netPayable <= 0.0) "PAID" else "UNPAID"
+        val paidAmt = if (netPayable <= 0.0) netCurrentBillCharges else (if (bill.status == "PAID") bill.paidAmount else 0.0)
+
+        // Ensure totalBillAmount stores strictly netPayable (current charges after advance), not inflated with previous dues
+        val finalBill = bill.copy(
+            advanceAdjusted = advanceToAdjust,
+            totalBillAmount = netPayable,
+            paidAmount = paidAmt,
+            status = if (bill.status == "PAID" || netPayable <= 0.0) "PAID" else bill.status
+        )
+
+        val generatedId = rentDao.insertBill(finalBill)
+
         if (renter != null) {
-            val netCurrentBillCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
-            val newBalance = if (bill.totalBillAmount >= (renter.currentDueBalance + netCurrentBillCharges)) {
-                bill.totalBillAmount
+            val previousDue = renter.currentDueBalance.coerceAtLeast(0.0)
+            val remainingAdvance = (availableAdvance - advanceToAdjust).coerceAtLeast(0.0)
+
+            val newBalance = if (remainingAdvance > 0.0) {
+                -remainingAdvance
             } else {
-                renter.currentDueBalance + netCurrentBillCharges
+                (netPayable + previousDue).coerceAtLeast(0.0)
             }
-            val updatedMeter = if (bill.currentElectricityMeter > 0) {
-                maxOf(renter.initialElectricityMeter, bill.currentElectricityMeter)
+
+            val updatedMeter = if (finalBill.currentElectricityMeter > 0) {
+                maxOf(renter.initialElectricityMeter, finalBill.currentElectricityMeter)
             } else {
                 renter.initialElectricityMeter
             }

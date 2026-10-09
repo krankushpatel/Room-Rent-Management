@@ -16,11 +16,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -508,38 +511,51 @@ private suspend fun saveBitmapToCache(context: Context, bitmap: Bitmap): Uri? {
 @Composable
 fun FullscreenImageViewerDialog(
     imageModel: Any?,
-    title: String = "Document / Aadhar View",
+    secondaryImageModel: Any? = null,
+    title: String = "Document / Aadhaar View",
+    initialTab: Int = 0,
     onDismiss: () -> Unit
 ) {
-    if (imageModel == null) return
+    if (imageModel == null && secondaryImageModel == null) return
 
     val context = LocalContext.current
-    val modelStr = imageModel.toString()
+    var selectedTab by remember(imageModel, secondaryImageModel, initialTab) {
+        mutableStateOf(if (initialTab == 1 && secondaryImageModel != null) 1 else 0)
+    }
+
+    val activeModel = if (selectedTab == 1 && secondaryImageModel != null) secondaryImageModel else (imageModel ?: secondaryImageModel)
+    val modelStr = activeModel?.toString() ?: ""
     val isInitiallyPdf = remember(modelStr) { FileCompressionUtils.isPdf(context, modelStr) }
     var isPdf by remember(modelStr) { mutableStateOf(isInitiallyPdf) }
-    var displayableModel by remember(imageModel) { mutableStateOf<Any?>(imageModel) }
+    var displayableModel by remember(activeModel) { mutableStateOf<Any?>(activeModel) }
 
-    var scale by remember { mutableStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(modelStr) { mutableStateOf(1f) }
+    var offset by remember(modelStr) { mutableStateOf(Offset.Zero) }
 
-    var pdfBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isLoadingPdf by remember { mutableStateOf(isInitiallyPdf) }
-    var pdfError by remember { mutableStateOf<String?>(null) }
-    var resolvedPdfFile by remember { mutableStateOf<File?>(null) }
+    var pdfBitmap by remember(modelStr) { mutableStateOf<Bitmap?>(null) }
+    var isLoadingPdf by remember(modelStr) { mutableStateOf(isInitiallyPdf) }
+    var pdfError by remember(modelStr) { mutableStateOf<String?>(null) }
+    var resolvedPdfFile by remember(modelStr) { mutableStateOf<File?>(null) }
+    var pdfPageCount by remember(modelStr) { mutableStateOf(1) }
+    var currentPageIndex by remember(modelStr) { mutableStateOf(0) }
 
-    // Load PDF if it is a PDF document
-    LaunchedEffect(modelStr, isPdf) {
-        if (isPdf) {
+    // Load PDF if it is a PDF document (re-runs when model or currentPageIndex changes)
+    LaunchedEffect(modelStr, isPdf, currentPageIndex) {
+        if (isPdf && modelStr.isNotBlank()) {
             isLoadingPdf = true
             pdfError = null
+            scale = 1f
+            offset = Offset.Zero
             withContext(Dispatchers.IO) {
                 try {
                     val localPdfFile: File = when {
                         modelStr.startsWith("http://") || modelStr.startsWith("https://") -> {
-                            val temp = File(context.cacheDir, "preview_${System.currentTimeMillis()}.pdf")
-                            URL(modelStr).openStream().use { input ->
-                                FileOutputStream(temp).use { output ->
-                                    input.copyTo(output)
+                            val temp = File(context.cacheDir, "preview_${modelStr.hashCode()}.pdf")
+                            if (!temp.exists() || temp.length() == 0L) {
+                                URL(modelStr).openStream().use { input ->
+                                    FileOutputStream(temp).use { output ->
+                                        input.copyTo(output)
+                                    }
                                 }
                             }
                             temp
@@ -598,8 +614,14 @@ fun FullscreenImageViewerDialog(
 
                         val pfd = ParcelFileDescriptor.open(localPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
                         val renderer = PdfRenderer(pfd)
-                        if (renderer.pageCount > 0) {
-                            val page = renderer.openPage(0)
+                        val totalPages = renderer.pageCount
+                        withContext(Dispatchers.Main) {
+                            pdfPageCount = totalPages
+                        }
+
+                        if (totalPages > 0) {
+                            val targetPage = currentPageIndex.coerceIn(0, totalPages - 1)
+                            val page = renderer.openPage(targetPage)
                             // Render at crisp 2x resolution for clear readability of numbers & text
                             val renderWidth = (page.width * 2).coerceIn(1080, 2400)
                             val renderHeight = (page.height * 2).coerceIn(1440, 3200)
@@ -668,7 +690,7 @@ fun FullscreenImageViewerDialog(
                                 modifier = Modifier.padding(end = 4.dp)
                             ) {
                                 Text(
-                                    text = "PDF",
+                                    text = if (pdfPageCount > 1) "PDF (${pdfPageCount} pgs)" else "PDF",
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
@@ -723,6 +745,83 @@ fun FullscreenImageViewerDialog(
                     }
                 }
 
+                // Dual-Side Tab Selector (If both Front and Back sides are available)
+                if (secondaryImageModel != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    selectedTab = 0
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                },
+                            color = if (selectedTab == 0) AccentBlue else Color(0xFF334155),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Badge,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Front Side (आगे का भाग)",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    selectedTab = 1
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                },
+                            color = if (selectedTab == 1) AccentBlue else Color(0xFF334155),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Back Side (पीछे का पता)",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Document / Image Canvas with Pinch Zoom & Pan
                 Box(
                     modifier = Modifier
@@ -744,7 +843,11 @@ fun FullscreenImageViewerDialog(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CircularProgressIndicator(color = Color(0xFF38BDF8))
-                                    Text("Rendering Aadhaar PDF...", color = Color.White, fontSize = 13.sp)
+                                    Text(
+                                        text = if (pdfPageCount > 1) "Rendering Page ${currentPageIndex + 1} of $pdfPageCount..." else "Rendering Aadhaar PDF...",
+                                        color = Color.White,
+                                        fontSize = 13.sp
+                                    )
                                 }
                             }
                             pdfBitmap != null -> {
@@ -826,6 +929,84 @@ fun FullscreenImageViewerDialog(
                     }
                 }
 
+                // Multi-Page PDF Navigation Bar (when PDF has 2 or more pages)
+                if (isPdf && pdfPageCount > 1) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0F172A))
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        color = Color(0xFF1E293B),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF334155))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (currentPageIndex > 0) {
+                                        currentPageIndex--
+                                    }
+                                },
+                                enabled = currentPageIndex > 0,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF334155),
+                                    disabledContainerColor = Color(0xFF1E293B)
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Prev Page", fontSize = 12.sp)
+                            }
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Page ${currentPageIndex + 1} of $pdfPageCount",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = when (currentPageIndex) {
+                                        0 -> "Front Side (आगे का भाग)"
+                                        1 -> "Back Side (पीछे का पता)"
+                                        else -> "Page ${currentPageIndex + 1}"
+                                    },
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (currentPageIndex < pdfPageCount - 1) {
+                                        currentPageIndex++
+                                    }
+                                },
+                                enabled = currentPageIndex < pdfPageCount - 1,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF334155),
+                                    disabledContainerColor = Color(0xFF1E293B)
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Next Page", fontSize = 12.sp)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -834,7 +1015,11 @@ fun FullscreenImageViewerDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "💡 दो उंगलियों से ज़ूम करें (Pinch to zoom in / out) • Max 500 KB Optimized",
+                        text = if (isPdf && pdfPageCount > 1) {
+                            "💡 PDF me $pdfPageCount page hain • Prev/Next se Front & Back dekhein • Pinch to zoom"
+                        } else {
+                            "💡 दो उंगलियों से ज़ूम करें (Pinch to zoom in / out) • Max 500 KB Optimized"
+                        },
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp
                     )

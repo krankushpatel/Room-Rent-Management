@@ -248,16 +248,17 @@ object RentBillingUtils {
 
     /**
      * Determines the next bill month/year string (e.g. "September 2026") for a renter.
-     * If the renter has previous bills, it picks the month following the latest bill.
+     * Only considers bills containing room rent (ignores standalone utility-only bills).
+     * If the renter has previous bills, it picks the month following the latest rent bill.
      * If the renter has no previous bills, it uses the renter's move-in month/year.
      */
     fun getNextBillMonthYear(renter: RenterEntity?, bills: List<BillEntity>): String {
         val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
         if (renter == null) return monthYearFormat.format(Date())
 
-        val renterBills = bills.filter { it.renterId == renter.id }
-        if (renterBills.isNotEmpty()) {
-            val latestBillCal = renterBills.mapNotNull { bill ->
+        val renterRentBills = bills.filter { it.renterId == renter.id && it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
+        if (renterRentBills.isNotEmpty()) {
+            val latestBillCal = renterRentBills.mapNotNull { bill ->
                 val parsed = parseMonthYear(bill.billMonthYear)
                 if (parsed != null) Pair(bill, parsed) else null
             }.maxByOrNull { it.second.timeInMillis }?.second
@@ -275,8 +276,68 @@ object RentBillingUtils {
     }
 
     /**
-     * Checks if the renter has completed a full month cycle (e.g. 1 month elapsed since move-in
-     * or cycle date arrived for the current period).
+     * Computes separate rent due and utility due for a renter from their unpaid bills.
+     * Room rent has strict priority: Payments first clear Room Rent completely,
+     * and any remaining unpaid balance goes towards electricity/utility dues.
+     */
+    fun getRenterDueBreakdown(renter: RenterEntity, bills: List<BillEntity>): DueBreakdown {
+        val actualTotalDue = renter.currentDueBalance.coerceAtLeast(0.0)
+        if (actualTotalDue <= 0.0) {
+            return DueBreakdown(rentDue = 0.0, utilityDue = 0.0, totalDue = 0.0)
+        }
+
+        val renterUnpaidBills = bills.filter { it.renterId == renter.id && it.status != "PAID" }.sortedBy { it.id }
+        if (renterUnpaidBills.isEmpty()) {
+            return DueBreakdown(rentDue = actualTotalDue, utilityDue = 0.0, totalDue = actualTotalDue)
+        }
+
+        var rawRentDue = 0.0
+        var rawUtilityDue = 0.0
+
+        for (bill in renterUnpaidBills) {
+            val unpaid = (bill.totalBillAmount - bill.paidAmount).coerceAtLeast(0.0)
+            if (unpaid > 0) {
+                when (bill.billType) {
+                    "UTILITY_ONLY" -> rawUtilityDue += unpaid
+                    "RENT_ONLY" -> rawRentDue += unpaid
+                    else -> {
+                        // COMBINED BILL: Room Rent has strict PRIORITY!
+                        val rentTotal = bill.rentAmount
+                        val utilityTotal = (bill.electricityCost + bill.waterCharge + bill.otherCharge).coerceAtLeast(0.0)
+                        val effectivePaid = bill.paidAmount + bill.advanceAdjusted
+
+                        // 1. Room rent is covered first by whatever was paid
+                        val rentPaid = minOf(effectivePaid, rentTotal)
+                        val rentUnpaid = (rentTotal - rentPaid).coerceAtLeast(0.0)
+
+                        // 2. Remaining payment after covering room rent goes towards electricity/utility
+                        val remainingPaymentForUtility = (effectivePaid - rentTotal).coerceAtLeast(0.0)
+                        val utilityPaid = minOf(remainingPaymentForUtility, utilityTotal)
+                        val utilityUnpaid = (utilityTotal - utilityPaid).coerceAtLeast(0.0)
+
+                        rawRentDue += rentUnpaid
+                        rawUtilityDue += utilityUnpaid
+                    }
+                }
+            }
+        }
+
+        // Ensure Room Rent gets strict priority against actual total due balance
+        val finalRentDue = minOf(rawRentDue, actualTotalDue)
+        val finalUtilityDue = (actualTotalDue - finalRentDue).coerceAtLeast(0.0)
+
+        return DueBreakdown(
+            rentDue = finalRentDue,
+            utilityDue = finalUtilityDue,
+            totalDue = actualTotalDue
+        )
+    }
+
+    /**
+     * Checks if the renter has completed a full month cycle and a new bill is pending to be generated.
+     * Works for both:
+     * 1) New renters who haven't had their first bill generated yet.
+     * 2) Existing renters whose next billing cycle/month has arrived but no rent bill has been created for that cycle yet.
      */
     fun isMonthCycleCompleted(renter: RenterEntity, bills: List<BillEntity>): Boolean {
         if (renter.status != "ACTIVE") return false
@@ -292,16 +353,52 @@ object RentBillingUtils {
 
         if (moveInCal.after(now)) return false
 
-        val monthsDiff = (currentYear - moveInYear) * 12 + (currentMonth - moveInMonth)
+        // Check rent bills (bills that include room rent or aren't standalone utility-only)
+        val renterRentBills = bills.filter { it.renterId == renter.id && it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
 
-        if (renter.rentCycleType == "MOVE_IN_DATE") {
-            if (monthsDiff > 1) return true
-            if (monthsDiff == 1 && currentDay >= moveInDay) return true
-            return false
+        if (renterRentBills.isEmpty()) {
+            // Case 1: First bill pending
+            val monthsDiff = (currentYear - moveInYear) * 12 + (currentMonth - moveInMonth)
+            if (renter.rentCycleType == "MOVE_IN_DATE") {
+                if (monthsDiff > 1) return true
+                if (monthsDiff == 1 && currentDay >= moveInDay) return true
+                return false
+            } else {
+                // Option A: 1st of every month
+                if (monthsDiff >= 1) return true
+                return false
+            }
         } else {
-            // Option A: 1st of every month
-            if (monthsDiff >= 1) return true
-            return false
+            // Case 2: Existing bills exist -> find latest billed month/cycle
+            val latestBillCal = renterRentBills.mapNotNull { bill ->
+                val parsed = parseMonthYear(bill.billMonthYear)
+                if (parsed != null) Pair(bill, parsed) else null
+            }.maxByOrNull { it.second.timeInMillis }?.second
+
+            if (latestBillCal == null) return false
+
+            val latestBilledYear = latestBillCal.get(Calendar.YEAR)
+            val latestBilledMonth = latestBillCal.get(Calendar.MONTH)
+
+            // Calculate months difference between now and the latest billed month
+            val monthsSinceLatestBill = (currentYear - latestBilledYear) * 12 + (currentMonth - latestBilledMonth)
+
+            if (renter.rentCycleType == "MOVE_IN_DATE") {
+                // Next cycle begins on moveInDay of the month following latestBilledMonth
+                if (monthsSinceLatestBill > 1) return true
+                if (monthsSinceLatestBill == 1 && currentDay >= moveInDay) return true
+                return false
+            } else {
+                // Option A: 1st of every month - next cycle is due on the 1st of any new calendar month
+                if (monthsSinceLatestBill >= 1) return true
+                return false
+            }
         }
     }
 }
+
+data class DueBreakdown(
+    val rentDue: Double,
+    val utilityDue: Double,
+    val totalDue: Double
+)

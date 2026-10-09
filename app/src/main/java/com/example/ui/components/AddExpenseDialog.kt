@@ -49,10 +49,11 @@ fun AddExpenseDialog(
     var notesText by remember { mutableStateOf("") }
 
     val categories = listOf(
+        "Main Meter Electricity" to if (selectedLanguage == "HI") "⚡ सरकारी मुख्य बिजली बिल (Main Meter)" else "⚡ Main Meter Electricity Bill",
         "Maintenance" to if (selectedLanguage == "HI") "रखरखाव (Maintenance)" else "Maintenance",
         "Repair" to if (selectedLanguage == "HI") "मरम्मत (Repair)" else "Repair",
         "Utility" to if (selectedLanguage == "HI") "उपयोगिता (Utility)" else "Utility",
-        "Electricity Overhead" to if (selectedLanguage == "HI") "बिजली ओवरहेड (Electricity)" else "Electricity Overhead",
+        "Electricity Overhead" to if (selectedLanguage == "HI") "बिजली अन्य/कॉमन (Electricity Common)" else "Electricity Overhead",
         "Water Pump" to if (selectedLanguage == "HI") "वाटर पंप (Water Pump)" else "Water Pump",
         "Misc" to if (selectedLanguage == "HI") "अन्य (Misc)" else "Misc"
     )
@@ -171,7 +172,7 @@ fun AddExpenseDialog(
                     ExposedDropdownMenu(
                         expanded = expandedCategoryDropdown,
                         onDismissRequest = { expandedCategoryDropdown = false },
-                        modifier = Modifier.background(Color.White)
+                        modifier = Modifier.background(Color(0xFFDADDDE))
                     ) {
                         categories.forEach { (catKey, catLabel) ->
                             DropdownMenuItem(

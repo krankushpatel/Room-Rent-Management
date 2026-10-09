@@ -35,7 +35,7 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_ACTIVE_USER_ID, value).apply()
 
     var appThemeMode: String
-        get() = prefs.getString(KEY_APP_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+        get() = prefs.getString(KEY_APP_THEME_MODE, "LIGHT") ?: "LIGHT"
         set(value) = prefs.edit().putString(KEY_APP_THEME_MODE, value).apply()
 
     companion object {

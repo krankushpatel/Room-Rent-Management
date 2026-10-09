@@ -54,8 +54,13 @@ object DataExportUtils {
             val authority = "${context.packageName}.fileprovider"
             val uri: Uri = FileProvider.getUriForFile(context, authority, file)
 
+            val mimeType = when (file.extension.lowercase()) {
+                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                else -> "text/csv"
+            }
+
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/csv"
+                type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -64,6 +69,35 @@ object DataExportUtils {
         } catch (e: Exception) {
             Log.e("DataExportUtils", "Error sharing file: ${e.message}", e)
         }
+    }
+
+    /**
+     * Master Multi-Sheet Microsoft Excel Workbook (.XLSX)
+     * Features:
+     * - Tab 1: Overall Summary Dashboard
+     * - Dedicated Tab for each active renter (e.g. "101 - Rahul") with complete ledger
+     * - Last Tab: Deleted / Past Renters Archive
+     */
+    fun exportMultiSheetExcelWorkbook(
+        context: Context,
+        landlordName: String,
+        renters: List<RenterEntity>,
+        rooms: List<RoomEntity>,
+        bills: List<BillEntity>,
+        payments: List<PaymentLogEntity>,
+        expenses: List<ExpenseEntity>,
+        pastRenters: List<PastRenterEntity>
+    ): File {
+        return ExcelWorkbookGenerator.createMultiSheetWorkbook(
+            context = context,
+            landlordName = landlordName,
+            renters = renters,
+            rooms = rooms,
+            bills = bills,
+            payments = payments,
+            expenses = expenses,
+            pastRenters = pastRenters
+        )
     }
 
     /**

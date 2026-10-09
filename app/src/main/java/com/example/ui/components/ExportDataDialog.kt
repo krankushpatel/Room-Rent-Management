@@ -72,14 +72,14 @@ fun ExportDataDialog(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFEFF6FF),
+                            color = Color(0xFFDADDDE),
                             modifier = Modifier.size(42.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.FileDownload,
                                     contentDescription = null,
-                                    tint = Color(0xFF2563EB),
+                                    tint = Color(0xFF1F2937),
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -90,7 +90,7 @@ fun ExportDataDialog(
                                 text = if (isHindi) "डेटा एक्सपोर्ट करें" else "Export Data & Reports",
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
+                                color = Color(0xFF1F2937)
                             )
                             Text(
                                 text = if (isHindi) "Excel / CSV रिपोर्ट शेयर या सेव करें" else "Download or share Excel / CSV workbooks",
@@ -152,11 +152,92 @@ fun ExportDataDialog(
                         )
                     }
 
-                    // 1. Master Complete Export Card (Highlighted)
+                    // 1. Multi-Sheet Excel (.XLSX) Export Card (Top Highlighted)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color(0xFFF0FDF4),
                         border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF10B981)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                try {
+                                    val file = DataExportUtils.exportMultiSheetExcelWorkbook(
+                                        context = context,
+                                        landlordName = landlordName,
+                                        renters = renters,
+                                        rooms = rooms,
+                                        bills = bills,
+                                        payments = payments,
+                                        expenses = expenses,
+                                        pastRenters = pastRenters
+                                    )
+                                    DataExportUtils.shareExportedFile(
+                                        context = context,
+                                        file = file,
+                                        chooserTitle = if (isHindi) "मल्टी-शीट Excel फाइल शेयर करें" else "Share Multi-Sheet Excel Workbook"
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (isHindi) "मल्टी-शीट Excel (.xlsx) तैयार है!" else "Multi-Sheet Excel Workbook ready!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .testTag("export_multisheet_excel_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF10B981),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.TableView,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = if (isHindi) "🌟 मल्टी-शीट Excel (.xlsx) वर्कबुक" else "🌟 Multi-Sheet Excel Workbook (.xlsx)",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF065F46)
+                                    )
+                                }
+                                Text(
+                                    text = if (isHindi) "हर किराएदार की अलग Sheet + समरी व पुराने किराएदार" else "Separate tab per renter + Summary & Deleted Renters",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF047857)
+                                )
+                            }
+
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share",
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // 2. Master CSV Report Card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
@@ -179,7 +260,7 @@ fun ExportDataDialog(
                                     )
                                     Toast.makeText(
                                         context,
-                                        if (isHindi) "मास्टर रिपोर्ट तैयार है!" else "Master report generated!",
+                                        if (isHindi) "मास्टर CSV रिपोर्ट तैयार है!" else "Master CSV report generated!",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 } catch (e: Exception) {
@@ -195,12 +276,12 @@ fun ExportDataDialog(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFF10B981),
+                                color = Color(0xFF64748B),
                                 modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.TableView,
+                                        imageVector = Icons.Default.Description,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(24.dp)
@@ -211,23 +292,23 @@ fun ExportDataDialog(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = if (isHindi) "🌟 संपूर्ण मास्टर रिपोर्ट (.CSV / Excel)" else "🌟 Complete Master Workbook (.CSV)",
+                                        text = if (isHindi) "संपूर्ण मास्टर रिपोर्ट (.CSV)" else "Complete Master Report (.CSV)",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF065F46)
+                                        color = Color(0xFF1E293B)
                                     )
                                 }
                                 Text(
-                                    text = if (isHindi) "किराएदार, बिल, पेमेंट, खर्चे व समरी — सब एक ही फाइल में" else "Summary, Renters, Bills, Payments & Expenses all in one",
+                                    text = if (isHindi) "सभी रिकॉर्ड एक ही टेक्स्ट फाइल में" else "All records combined into one single file",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF047857)
+                                    color = Color(0xFF64748B)
                                 )
                             }
 
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share",
-                                tint = Color(0xFF10B981),
+                                tint = Color(0xFF64748B),
                                 modifier = Modifier.size(20.dp)
                             )
                         }

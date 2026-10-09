@@ -75,7 +75,7 @@ fun RentersDirectoryScreen(
         ) {
             // Header Bar
             Surface(
-                color = colors.surfaceCard,
+                color = colors.background,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -266,7 +266,7 @@ fun RentersDirectoryScreen(
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
                                             color = if (isOccupied) {
-                                                if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFEFF6FF)
+                                                if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE)
                                             } else {
                                                 if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else RentPaidGreenBg
                                             },
@@ -274,7 +274,7 @@ fun RentersDirectoryScreen(
                                         ) {
                                             Text(
                                                 text = if (isOccupied) "OCCUPIED" else "VACANT",
-                                                color = if (isOccupied) (if (colors.isDark) Color(0xFF60A5FA) else AccentBlue) else RentPaidGreen,
+                                                color = if (isOccupied) (if (colors.isDark) Color(0xFFCBD5E1) else Color(0xFF1F2937)) else RentPaidGreen,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

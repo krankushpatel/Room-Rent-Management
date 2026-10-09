@@ -92,13 +92,11 @@ fun calculateAppNotifications(
             unpaidBillsSum
         } else if (pendingRentAmount > 0) {
             pendingRentAmount
-        } else if (isCycleCompleted && renterBills.isEmpty()) {
-            renter.monthlyRent
         } else {
             0.0
         }
-        val hasRentDue = if (renterBills.isEmpty()) false else rentAmount > 0
-        val isMonthBillPending = isCycleCompleted && renterBills.isEmpty()
+        val hasRentDue = rentAmount > 0
+        val isMonthBillPending = isCycleCompleted
 
         val pendingSec = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
         val hasSecDue = pendingSec > 0
@@ -114,16 +112,29 @@ fun calculateAppNotifications(
         val nameTagEn = if (cleanName.isNotBlank()) " • $cleanName" else ""
         val nameTagHi = if (cleanName.isNotBlank()) " • $cleanName" else ""
 
-        // Case 1: Month Cycle Completed for new renter (Generate 1st Bill)
+        // Case 1: Month Cycle Completed -> Bill generation pending notification!
         if (isMonthBillPending) {
+            val nextMonthYear = RentBillingUtils.getNextBillMonthYear(renter, bills)
+            val isFirstBill = renterBills.none { it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
+            val descHi = if (isFirstBill) {
+                "${namePrefixHi}1 महीना पूरा हो गया है, पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+            } else {
+                "${namePrefixHi}महीना पूरा हो गया है ($nextMonthYear), नया बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+            }
+            val descEn = if (isFirstBill) {
+                "${namePrefixEn}1 month completed, please generate first bill (Rent: ₹${renter.monthlyRent.toInt()})"
+            } else {
+                "${namePrefixEn}Month completed ($nextMonthYear), generate new bill (Rent: ₹${renter.monthlyRent.toInt()})"
+            }
+
             list.add(
                 AppNotificationItem(
                     id = "cycle_done_${renter.id}",
                     type = NotificationType.MONTH_CYCLE_DUE,
                     titleHi = "$roomHi$nameTagHi - महीना पूरा हुआ",
                     titleEn = "$roomEn$nameTagEn - Month Completed",
-                    descriptionHi = "${namePrefixHi}1 महीना पूरा हो गया है, पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})",
-                    descriptionEn = "${namePrefixEn}1 month completed, please generate bill (Rent: ₹${renter.monthlyRent.toInt()})",
+                    descriptionHi = descHi,
+                    descriptionEn = descEn,
                     amountDue = renter.monthlyRent,
                     renter = renter,
                     bill = null,
@@ -319,7 +330,11 @@ fun NotificationsDialog(
                                     .clickable(enabled = renter != null) {
                                         if (renter != null) {
                                             onDismiss()
-                                            onCollectPaymentForRenter(renter)
+                                            if (item.type == NotificationType.MONTH_CYCLE_DUE) {
+                                                onAddBillForRenter(renter)
+                                            } else {
+                                                onCollectPaymentForRenter(renter)
+                                            }
                                         }
                                     }
                                     .testTag("notification_item_${item.id}"),
@@ -346,7 +361,7 @@ fun NotificationsDialog(
                                                 .clip(CircleShape)
                                                 .background(
                                                     if (item.type == NotificationType.MONTH_CYCLE_DUE)
-                                                        Color(0xFF2563EB).copy(alpha = 0.12f)
+                                                        Color(0xFF8AAAF4).copy(alpha = 0.25f)
                                                     else
                                                         RentDueRed.copy(alpha = 0.12f)
                                                 ),
@@ -359,7 +374,7 @@ fun NotificationsDialog(
                                                     Icons.Default.PendingActions,
                                                 contentDescription = null,
                                                 tint = if (item.type == NotificationType.MONTH_CYCLE_DUE)
-                                                    Color(0xFF2563EB)
+                                                    Color(0xFF0F172A)
                                                 else
                                                     RentDueRed,
                                                 modifier = Modifier.size(18.dp)

@@ -87,7 +87,7 @@ fun ProfileDialog(
                         Icon(
                             imageVector = Icons.Default.AccountCircle,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB),
+                            tint = Color(0xFF8AAAF4),
                             modifier = Modifier.size(26.dp)
                         )
                         Text(
@@ -115,7 +115,7 @@ fun ProfileDialog(
                         .size(80.dp)
                         .clip(CircleShape)
                         .background(if (colors.isDark) Color(0xFF334155) else Color(0xFFFEF08A))
-                        .border(3.dp, Color(0xFF2563EB), CircleShape),
+                        .border(3.dp, Color(0xFF8AAAF4), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -146,10 +146,10 @@ fun ProfileDialog(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFDBEAFE)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)))
+                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE8EEFC)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFD2D7D9)))
                                 .border(
                                     if (isSelected) 2.dp else 1.dp,
-                                    if (isSelected) Color(0xFF2563EB) else colors.border,
+                                    if (isSelected) Color(0xFF8AAAF4) else colors.border,
                                     CircleShape
                                 )
                                 .clickable { selectedAvatarKey = key },
@@ -172,10 +172,10 @@ fun ProfileDialog(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFDBEAFE)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)))
+                                .background(if (isSelected) (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE8EEFC)) else (if (colors.isDark) Color(0xFF1E293B) else Color(0xFFD2D7D9)))
                                 .border(
                                     if (isSelected) 2.dp else 1.dp,
-                                    if (isSelected) Color(0xFF2563EB) else colors.border,
+                                    if (isSelected) Color(0xFF8AAAF4) else colors.border,
                                     CircleShape
                                 )
                                 .clickable { selectedAvatarKey = key },
@@ -203,7 +203,7 @@ fun ProfileDialog(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
-                        focusedBorderColor = Color(0xFF2563EB),
+                        focusedBorderColor = Color(0xFF8AAAF4),
                         unfocusedBorderColor = colors.border,
                         focusedContainerColor = colors.surfaceCard,
                         unfocusedContainerColor = colors.surfaceCard
@@ -212,7 +212,7 @@ fun ProfileDialog(
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB)
+                            tint = Color(0xFF8AAAF4)
                         )
                     },
                     modifier = Modifier

@@ -30,17 +30,17 @@ private val DarkColorScheme =
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = Color(0xFF0F172A),
-    secondary = Color(0xFF0D9488),
-    tertiary = Color(0xFFD97706),
-    background = Color(0xFFFAF7F2),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFF1F5F9),
-    onPrimary = Color.White,
-    onBackground = Color(0xFF0F172A),
-    onSurface = Color(0xFF0F172A),
-    onSurfaceVariant = Color(0xFF475569),
-    outline = Color(0xFFE2E8F0)
+    primary = Color(0xFF8AAAF4), // Soft Cornflower Blue #8AAAF4
+    secondary = Color(0xFF8AAAF4),
+    tertiary = Color(0xFFB45309), // Warm Amber
+    background = Color(0xFFCDE3EA), // Soft Ice Blue Background #CDE3EA
+    surface = Color(0xFFDADDDE), // User's requested #DADDDE replacing white
+    surfaceVariant = Color(0xFFD2D7D9),
+    onPrimary = Color(0xFF0F172A),
+    onBackground = Color(0xFF1F2937),
+    onSurface = Color(0xFF1F2937),
+    onSurfaceVariant = Color(0xFF4B5563),
+    outline = Color(0xFFB0B7BA)
   )
 
 @Composable

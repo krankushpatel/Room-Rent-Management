@@ -187,8 +187,8 @@ fun LoginScreen(
                         .testTag("google_login_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF1E293B)
+                        containerColor = Color(0xFFDADDDE),
+                        contentColor = Color(0xFF1F2937)
                     )
                 ) {
                     if (isLoading) {

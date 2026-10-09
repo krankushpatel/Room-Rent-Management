@@ -23,8 +23,7 @@ class MainActivity : ComponentActivity() {
             val isSystemDark = isSystemInDarkTheme()
             val isDarkTheme = when (themeMode) {
                 "DARK" -> true
-                "LIGHT" -> false
-                else -> isSystemDark
+                else -> false
             }
 
             RentManagerTheme(darkTheme = isDarkTheme) {

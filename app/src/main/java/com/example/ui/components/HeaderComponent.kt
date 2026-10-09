@@ -59,7 +59,7 @@ fun HeaderComponent(
                     .size(42.dp)
                     .clip(CircleShape)
                     .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFFEF08A))
-                    .border(2.dp, if (colors.isDark) Color(0xFF38BDF8) else Color.White, CircleShape)
+                    .border(2.dp, if (colors.isDark) Color(0xFF38BDF8) else Color(0xFFDADDDE), CircleShape)
                     .clickable { onProfileIconClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -98,7 +98,7 @@ fun HeaderComponent(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (colors.isDark) colors.surfaceVariant else Color.White.copy(alpha = 0.8f))
+                        .background(if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE))
                         .testTag("notification_bell_button")
                 ) {
                     Icon(
@@ -115,7 +115,7 @@ fun HeaderComponent(
                             .offset(x = (-2).dp, y = (2).dp)
                             .size(16.dp)
                             .background(Color(0xFFEF4444), CircleShape)
-                            .border(1.5.dp, Color.White, CircleShape),
+                            .border(1.5.dp, Color(0xFFDADDDE), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

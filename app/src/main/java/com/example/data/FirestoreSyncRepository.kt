@@ -334,10 +334,12 @@ class FirestoreSyncRepository(
     private fun parseRenterFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): RenterEntity {
         val rawPhoto = doc.getString("photoUri")
         val rawAadhar = doc.getString("familyAadharPhotoUri")
+        val rawAadharBack = doc.getString("familyAadharBackPhotoUri")
         val rawMeter = doc.getString("meterPhotoUri")
 
         val localPhoto = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawPhoto, "renter_${validId}_photo") ?: rawPhoto
         val localAadhar = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawAadhar, "renter_${validId}_aadhar") ?: rawAadhar
+        val localAadharBack = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawAadharBack, "renter_${validId}_aadhar_back") ?: rawAadharBack
         val localMeter = FileCompressionUtils.base64DataUrlToLocalFileUri(context, rawMeter, "renter_${validId}_meter") ?: rawMeter
 
         return RenterEntity(
@@ -363,6 +365,7 @@ class FirestoreSyncRepository(
             tenantCategory = doc.getString("tenantCategory") ?: "FAMILY",
             familyAadharNumber = doc.getString("familyAadharNumber"),
             familyAadharPhotoUri = localAadhar,
+            familyAadharBackPhotoUri = localAadharBack,
             villageStreet = doc.getString("villageStreet") ?: "",
             postOffice = doc.getString("postOffice") ?: "",
             policeStation = doc.getString("policeStation") ?: "",
@@ -409,7 +412,9 @@ class FirestoreSyncRepository(
             createdDate = doc.getLong("createdDate") ?: System.currentTimeMillis(),
             dueDate = doc.getString("dueDate") ?: "",
             billingPeriod = doc.getString("billingPeriod") ?: "",
-            previousDueAmount = doc.getDouble("previousDueAmount") ?: 0.0
+            previousDueAmount = doc.getDouble("previousDueAmount") ?: 0.0,
+            advanceAdjusted = doc.getDouble("advanceAdjusted") ?: 0.0,
+            billType = doc.getString("billType") ?: "COMBINED"
         )
     }
 
@@ -489,6 +494,7 @@ class FirestoreSyncRepository(
         val userId = currentUserId ?: return
         val photoUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.photoUri) ?: renter.photoUri
         val aadharUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharPhotoUri) ?: renter.familyAadharPhotoUri
+        val aadharBackUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharBackPhotoUri) ?: renter.familyAadharBackPhotoUri
         val meterUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.meterPhotoUri) ?: renter.meterPhotoUri
 
         val map = mapOf(
@@ -514,6 +520,7 @@ class FirestoreSyncRepository(
             "tenantCategory" to renter.tenantCategory,
             "familyAadharNumber" to renter.familyAadharNumber,
             "familyAadharPhotoUri" to aadharUrl,
+            "familyAadharBackPhotoUri" to aadharBackUrl,
             "villageStreet" to renter.villageStreet,
             "postOffice" to renter.postOffice,
             "policeStation" to renter.policeStation,
@@ -568,7 +575,9 @@ class FirestoreSyncRepository(
             "createdDate" to bill.createdDate,
             "dueDate" to bill.dueDate,
             "billingPeriod" to bill.billingPeriod,
-            "previousDueAmount" to bill.previousDueAmount
+            "previousDueAmount" to bill.previousDueAmount,
+            "advanceAdjusted" to bill.advanceAdjusted,
+            "billType" to bill.billType
         )
         db?.collection("users")?.document(userId)
             ?.collection("bills")?.document(bill.id.toString())
@@ -730,6 +739,7 @@ class FirestoreSyncRepository(
     private fun pushRenterWithUser(renter: RenterEntity, userId: String) {
         val photoUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.photoUri) ?: renter.photoUri
         val aadharUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharPhotoUri) ?: renter.familyAadharPhotoUri
+        val aadharBackUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.familyAadharBackPhotoUri) ?: renter.familyAadharBackPhotoUri
         val meterUrl = FileCompressionUtils.uriToBase64DataUrl(context, renter.meterPhotoUri) ?: renter.meterPhotoUri
 
         val map = mapOf(
@@ -755,6 +765,7 @@ class FirestoreSyncRepository(
             "tenantCategory" to renter.tenantCategory,
             "familyAadharNumber" to renter.familyAadharNumber,
             "familyAadharPhotoUri" to aadharUrl,
+            "familyAadharBackPhotoUri" to aadharBackUrl,
             "villageStreet" to renter.villageStreet,
             "postOffice" to renter.postOffice,
             "policeStation" to renter.policeStation,
@@ -807,7 +818,9 @@ class FirestoreSyncRepository(
             "createdDate" to bill.createdDate,
             "dueDate" to bill.dueDate,
             "billingPeriod" to bill.billingPeriod,
-            "previousDueAmount" to bill.previousDueAmount
+            "previousDueAmount" to bill.previousDueAmount,
+            "advanceAdjusted" to bill.advanceAdjusted,
+            "billType" to bill.billType
         )
         db?.collection("users")?.document(userId)
             ?.collection("bills")?.document(bill.id.toString())

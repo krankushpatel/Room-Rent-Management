@@ -162,9 +162,9 @@ fun MainAppScreen(
                                     icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
                                     label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        selectedTextColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        indicatorColor = if (colors.isDark) Color(0xFF0C4A6E) else Color(0xFFDBEAFE),
+                                        selectedIconColor = colors.navBarSelectedIcon,
+                                        selectedTextColor = colors.navBarSelectedText,
+                                        indicatorColor = colors.navBarIndicator,
                                         unselectedIconColor = colors.textMuted,
                                         unselectedTextColor = colors.textMuted
                                     )
@@ -176,9 +176,9 @@ fun MainAppScreen(
                                     icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
                                     label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        selectedTextColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        indicatorColor = if (colors.isDark) Color(0xFF0C4A6E) else Color(0xFFDBEAFE),
+                                        selectedIconColor = colors.navBarSelectedIcon,
+                                        selectedTextColor = colors.navBarSelectedText,
+                                        indicatorColor = colors.navBarIndicator,
                                         unselectedIconColor = colors.textMuted,
                                         unselectedTextColor = colors.textMuted
                                     )
@@ -190,9 +190,9 @@ fun MainAppScreen(
                                     icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
                                     label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        selectedTextColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        indicatorColor = if (colors.isDark) Color(0xFF0C4A6E) else Color(0xFFDBEAFE),
+                                        selectedIconColor = colors.navBarSelectedIcon,
+                                        selectedTextColor = colors.navBarSelectedText,
+                                        indicatorColor = colors.navBarIndicator,
                                         unselectedIconColor = colors.textMuted,
                                         unselectedTextColor = colors.textMuted
                                     )
@@ -204,9 +204,9 @@ fun MainAppScreen(
                                     icon = { Icon(Icons.Default.Payments, contentDescription = "Expenses") },
                                     label = { Text(if (selectedLanguage == "HI") "खर्चे" else "Expenses", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        selectedTextColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        indicatorColor = if (colors.isDark) Color(0xFF0C4A6E) else Color(0xFFDBEAFE),
+                                        selectedIconColor = colors.navBarSelectedIcon,
+                                        selectedTextColor = colors.navBarSelectedText,
+                                        indicatorColor = colors.navBarIndicator,
                                         unselectedIconColor = colors.textMuted,
                                         unselectedTextColor = colors.textMuted
                                     )
@@ -218,9 +218,9 @@ fun MainAppScreen(
                                     icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
                                     label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        selectedTextColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF1E3A8A),
-                                        indicatorColor = if (colors.isDark) Color(0xFF0C4A6E) else Color(0xFFDBEAFE),
+                                        selectedIconColor = colors.navBarSelectedIcon,
+                                        selectedTextColor = colors.navBarSelectedText,
+                                        indicatorColor = colors.navBarIndicator,
                                         unselectedIconColor = colors.textMuted,
                                         unselectedTextColor = colors.textMuted
                                     )
@@ -294,6 +294,7 @@ fun MainAppScreen(
 
                         NavigationTab.BILLS -> BillsScreen(
                             bills = bills,
+                            selectedLanguage = selectedLanguage,
                             onAddBillClick = { showAddBillDialog = true },
                             onCollectPaymentClick = { renterId ->
                                 val renter = renters.find { it.id == renterId }
@@ -316,8 +317,11 @@ fun MainAppScreen(
                         NavigationTab.REPORTS -> ReportsScreen(
                             overviewState = overviewState,
                             recentPayments = payments,
+                            bills = bills,
+                            expenses = expenses,
                             selectedLanguage = selectedLanguage,
-                            onExportClick = { showExportDataDialog = true }
+                            onExportClick = { showExportDataDialog = true },
+                            onAddExpenseClick = { showAddExpenseDialog = true }
                         )
                     }
                 }
@@ -432,6 +436,7 @@ fun MainAppScreen(
             renters = renters,
             bills = bills,
             preSelectedRenter = preSelectedRenterForBill,
+            selectedLanguage = selectedLanguage,
             onDismiss = {
                 showAddBillDialog = false
                 preSelectedRenterForBill = null
@@ -498,6 +503,7 @@ fun MainAppScreen(
                 renter = liveRenter,
                 bills = renterBills,
                 payments = renterPayments,
+                selectedLanguage = selectedLanguage,
                 onDismiss = { selectedHistoryRenterId = null },
                 onDeleteTenant = { tenantToDelete ->
                     viewModel.deleteRenter(tenantToDelete)

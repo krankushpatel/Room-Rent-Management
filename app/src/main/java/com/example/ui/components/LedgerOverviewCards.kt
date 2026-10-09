@@ -66,7 +66,7 @@ fun LedgerOverviewCards(
                             } else {
                                 listOf(
                                     Color(0xFFFFF0F0), // Soft pink/red tint on left
-                                    Color(0xFFFFFFFF),
+                                    Color(0xFFDADDDE), // User's requested #DADDDE
                                     Color(0xFFF0FDF4)  // Soft green tint on right
                                 )
                             }
@@ -86,62 +86,87 @@ fun LedgerOverviewCards(
                         .offset(x = (-12).dp, y = 12.dp)
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Left Column: Total Rent Due (कुल देय रेंट)
-                    Column(
-                        horizontalAlignment = Alignment.Start,
-                        modifier = Modifier.weight(1f)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Total Rent Due",
-                            color = colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "₹${"%,.0f".format(state.totalRentDue)}",
-                            color = if (colors.isDark) colors.rentDueText else RentDueRed,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Black
-                        )
+                        // Left Column: Total Rent Due (कुल देय रेंट)
+                        Column(
+                            horizontalAlignment = Alignment.Start,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Total Rent Due",
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "₹${"%,.0f".format(state.totalRentDue)}",
+                                color = if (colors.isDark) colors.rentDueText else RentDueRed,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+
+                        // Middle Column: Collection Speedometer / Gauge
+                        Box(
+                            modifier = Modifier
+                                .weight(1.1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CollectionGauge(
+                                percentage = if (state.collectionPercentage.isNaN()) 0f else state.collectionPercentage
+                            )
+                        }
+
+                        // Right Column: Received This Month (इस महीने प्राप्त)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Collected This Month",
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "₹${"%,.0f".format(state.receivedThisMonth)}",
+                                color = if (colors.isDark) colors.rentPaidText else RentPaidGreen,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                textAlign = TextAlign.End
+                            )
+                        }
                     }
 
-                    // Middle Column: Collection Speedometer / Gauge
-                    Box(
-                        modifier = Modifier
-                            .weight(1.1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CollectionGauge(
-                            percentage = if (state.collectionPercentage.isNaN()) 0f else state.collectionPercentage
-                        )
-                    }
-
-                    // Right Column: Received This Month (इस महीने प्राप्त)
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.weight(1f)
+                    // Bottom mini strip: Occupancy & Fast Status
+                    HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Collected This Month",
-                            color = colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.End
+                            text = "Rooms: ${state.activeRentersCount}/${state.totalRoomsCount} Occupied",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textMuted
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "₹${"%,.0f".format(state.receivedThisMonth)}",
-                            color = if (colors.isDark) colors.rentPaidText else RentPaidGreen,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Black,
-                            textAlign = TextAlign.End
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Collection Rate: ${"%.0f".format(state.collectionPercentage)}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.collectionPercentage >= 75) RentPaidGreen else AccentBlue
+                            )
+                        }
                     }
                 }
             }
@@ -152,7 +177,7 @@ fun LedgerOverviewCards(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Collect Rent (₹ रेंट जमा करें) - Green Pill Button
+            // Collect Rent (₹ रेंट जमा करें) - Forest Green Pill Button
             Button(
                 onClick = onCollectPaymentClick,
                 modifier = Modifier
@@ -160,7 +185,7 @@ fun LedgerOverviewCards(
                     .height(46.dp)
                     .testTag("collect_payment_button"),
                 shape = RoundedCornerShape(23.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF166534)),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
@@ -193,7 +218,7 @@ fun LedgerOverviewCards(
                 }
             }
 
-            // Add Bill (+ Add New Bill) - Red/Coral Pill Button
+            // Add Bill (+ Add New Bill) - Royal Navy Blue Pill Button
             Button(
                 onClick = onAddBillClick,
                 modifier = Modifier
@@ -201,7 +226,10 @@ fun LedgerOverviewCards(
                     .height(46.dp)
                     .testTag("add_new_bill_button"),
                 shape = RoundedCornerShape(23.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF8AAAF4),
+                    contentColor = Color(0xFF0F172A)
+                ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
@@ -214,20 +242,20 @@ fun LedgerOverviewCards(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.25f)),
+                            .background(Color(0xFF0F172A).copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = Color(0xFF0F172A),
                             modifier = Modifier.size(16.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Add New Bill",
-                        color = Color.White,
+                        color = Color(0xFF0F172A),
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )

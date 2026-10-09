@@ -27,6 +27,7 @@ data class RenterEntity(
     val tenantCategory: String = "FAMILY", // "FAMILY" or "BACHELOR"
     val familyAadharNumber: String? = null,
     val familyAadharPhotoUri: String? = null,
+    val familyAadharBackPhotoUri: String? = null,
     val villageStreet: String = "",
     val postOffice: String = "",
     val policeStation: String = "",

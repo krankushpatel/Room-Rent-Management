@@ -114,7 +114,7 @@ fun SettingsDialog(
                     Icon(
                         imageVector = Icons.Default.Language,
                         contentDescription = null,
-                        tint = Color(0xFF2563EB),
+                        tint = Color(0xFF8AAAF4),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -272,11 +272,11 @@ fun SettingsDialog(
                         }
                         .border(
                             1.dp,
-                            if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFF93C5FD),
+                            if (colors.isDark) Color(0xFF334155) else Color(0xFF8AAAF4),
                             RoundedCornerShape(12.dp)
                         )
                         .testTag("settings_export_data_button"),
-                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF)
+                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),

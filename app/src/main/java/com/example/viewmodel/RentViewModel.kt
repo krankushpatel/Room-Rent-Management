@@ -68,6 +68,9 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     val currentUser = AuthManager.getInstance(application).currentUserState
 
     init {
+        if (appPreferences.appThemeMode == "SYSTEM") {
+            setAppThemeMode("LIGHT")
+        }
         val db = AppDatabase.getDatabase(application)
         repository = RentRepository(db.rentDao())
         firestoreSync = FirestoreSyncRepository(db.rentDao(), application)
@@ -180,6 +183,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     for (renter in allLocalRenters) {
                         var photo = renter.photoUri
                         var aadhar = renter.familyAadharPhotoUri
+                        var aadharBack = renter.familyAadharBackPhotoUri
                         var meter = renter.meterPhotoUri
                         var modified = false
 
@@ -197,6 +201,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                                 modified = true
                             }
                         }
+                        if (!aadharBack.isNullOrBlank() && !aadharBack.startsWith("http")) {
+                            val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "aadhar_back", aadharBack)
+                            if (!uploaded.isNullOrBlank() && uploaded != aadharBack) {
+                                aadharBack = uploaded
+                                modified = true
+                            }
+                        }
                         if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
                             val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "meter", meter)
                             if (!uploaded.isNullOrBlank() && uploaded != meter) {
@@ -209,6 +220,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                             val updated = renter.copy(
                                 photoUri = photo,
                                 familyAadharPhotoUri = aadhar,
+                                familyAadharBackPhotoUri = aadharBack,
                                 meterPhotoUri = meter
                             )
                             repository.updateRenter(updated)
@@ -272,6 +284,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             if (user != null && !user.isGuest) {
                 var photo = initialRenter.photoUri
                 var aadhar = initialRenter.familyAadharPhotoUri
+                var aadharBack = initialRenter.familyAadharBackPhotoUri
                 var meter = initialRenter.meterPhotoUri
                 var modified = false
 
@@ -289,6 +302,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         modified = true
                     }
                 }
+                if (!aadharBack.isNullOrBlank() && !aadharBack.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, finalId, "aadhar_back", aadharBack)
+                    if (!uploaded.isNullOrBlank() && uploaded != aadharBack) {
+                        aadharBack = uploaded
+                        modified = true
+                    }
+                }
                 if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
                     val uploaded = storageRepository.uploadRenterDocument(user.uid, finalId, "meter", meter)
                     if (!uploaded.isNullOrBlank() && uploaded != meter) {
@@ -301,6 +321,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     val updated = initialRenter.copy(
                         photoUri = photo,
                         familyAadharPhotoUri = aadhar,
+                        familyAadharBackPhotoUri = aadharBack,
                         meterPhotoUri = meter
                     )
                     repository.updateRenter(updated)
@@ -319,6 +340,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             if (user != null && !user.isGuest) {
                 var photo = renter.photoUri
                 var aadhar = renter.familyAadharPhotoUri
+                var aadharBack = renter.familyAadharBackPhotoUri
                 var meter = renter.meterPhotoUri
                 var modified = false
 
@@ -336,6 +358,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         modified = true
                     }
                 }
+                if (!aadharBack.isNullOrBlank() && !aadharBack.startsWith("http")) {
+                    val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "aadhar_back", aadharBack)
+                    if (!uploaded.isNullOrBlank() && uploaded != aadharBack) {
+                        aadharBack = uploaded
+                        modified = true
+                    }
+                }
                 if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
                     val uploaded = storageRepository.uploadRenterDocument(user.uid, renter.id, "meter", meter)
                     if (!uploaded.isNullOrBlank() && uploaded != meter) {
@@ -348,6 +377,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     val updated = renter.copy(
                         photoUri = photo,
                         familyAadharPhotoUri = aadhar,
+                        familyAadharBackPhotoUri = aadharBack,
                         meterPhotoUri = meter
                     )
                     repository.updateRenter(updated)

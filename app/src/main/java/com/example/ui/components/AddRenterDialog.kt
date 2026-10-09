@@ -114,6 +114,7 @@ fun AddRenterDialog(
     // Step 2: KYC & Permanent Address
     var familyHeadAadhar by remember { mutableStateOf(renterToEdit?.familyAadharNumber ?: "") }
     var familyAadharPhotoUri by remember { mutableStateOf<String?>(renterToEdit?.familyAadharPhotoUri) }
+    var familyAadharBackPhotoUri by remember { mutableStateOf<String?>(renterToEdit?.familyAadharBackPhotoUri) }
     var isAadharMasked by remember { mutableStateOf(true) }
 
     var villageStreet by remember { mutableStateOf(renterToEdit?.villageStreet ?: "") }
@@ -205,6 +206,8 @@ fun AddRenterDialog(
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var cropTargetType by remember { mutableStateOf<String?>(null) }
     var fullscreenPreviewUri by remember { mutableStateOf<String?>(null) }
+    var fullscreenSecondaryPreviewUri by remember { mutableStateOf<String?>(null) }
+    var fullscreenInitialTab by remember { mutableIntStateOf(0) }
 
     // Photo Launchers
     val profileImageLauncher = rememberLauncherForActivityResult(
@@ -235,12 +238,14 @@ fun AddRenterDialog(
                     val result = FileCompressionUtils.processPdfUnder500Kb(context, selUri)
                     result.onSuccess { (cachedUri, sizeBytes) ->
                         val sizeKb = sizeBytes / 1024
-                        if (pendingAadharTarget == "FAMILY") {
-                            familyAadharPhotoUri = cachedUri.toString()
-                        } else {
-                            val idx = roommates.indexOfFirst { it.id == pendingAadharTarget }
-                            if (idx != -1) {
-                                roommates[idx] = roommates[idx].copy(aadharPhotoUri = cachedUri.toString())
+                        when (pendingAadharTarget) {
+                            "FAMILY" -> familyAadharPhotoUri = cachedUri.toString()
+                            "FAMILY_BACK" -> familyAadharBackPhotoUri = cachedUri.toString()
+                            else -> {
+                                val idx = roommates.indexOfFirst { it.id == pendingAadharTarget }
+                                if (idx != -1) {
+                                    roommates[idx] = roommates[idx].copy(aadharPhotoUri = cachedUri.toString())
+                                }
                             }
                         }
                         Toast.makeText(context, "Aadhaar PDF attached ($sizeKb KB)", Toast.LENGTH_SHORT).show()
@@ -251,7 +256,11 @@ fun AddRenterDialog(
                 }
             } else {
                 pendingCropUri = selUri
-                cropTargetType = if (pendingAadharTarget == "FAMILY") "FAMILY_AADHAR" else "ROOMMATE_AADHAR"
+                cropTargetType = when (pendingAadharTarget) {
+                    "FAMILY" -> "FAMILY_AADHAR"
+                    "FAMILY_BACK" -> "FAMILY_AADHAR_BACK"
+                    else -> "ROOMMATE_AADHAR"
+                }
             }
         }
     }
@@ -678,81 +687,287 @@ fun AddRenterDialog(
                                             colors = appOutlinedTextFieldColors()
                                         )
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        // Dual-Side Aadhaar Upload Section
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFF8FAFC))
+                                                .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    pendingAadharTarget = "FAMILY"
-                                                    aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = if (familyAadharPhotoUri != null && FileCompressionUtils.isPdf(context, familyAadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                    imageVector = Icons.Default.Badge,
                                                     contentDescription = null,
+                                                    tint = AccentBlue,
                                                     modifier = Modifier.size(18.dp)
                                                 )
-                                                Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = if (familyAadharPhotoUri != null) {
-                                                        if (FileCompressionUtils.isPdf(context, familyAadharPhotoUri)) tr("Change Aadhaar PDF", "आधार PDF बदलें") else tr("Change Aadhaar Photo", "आधार फोटो बदलें")
-                                                    } else {
-                                                        tr("Upload Aadhaar (JPG/PNG/PDF)", "आधार अपलोड (JPG/PNG/PDF)")
-                                                    },
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.sp
+                                                    text = tr("Aadhaar Card Upload (Dual-Side / दोनों भाग)", "आधार कार्ड अपलोड (आगे और पीछे)"),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Slate900
                                                 )
                                             }
 
-                                            if (familyAadharPhotoUri != null) {
-                                                val isPdfDoc = FileCompressionUtils.isPdf(context, familyAadharPhotoUri)
-                                                if (isPdfDoc) {
-                                                    Surface(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .clickable { fullscreenPreviewUri = familyAadharPhotoUri },
-                                                        color = Color(0xFFFEF2F2),
-                                                        border = BorderStroke(1.dp, Color(0xFFF87171)),
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.PictureAsPdf,
-                                                                contentDescription = "PDF Document",
-                                                                tint = Color(0xFFDC2626),
-                                                                modifier = Modifier.size(20.dp)
-                                                            )
-                                                            Text(
-                                                                text = "PDF <500KB",
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = Color(0xFF991B1B)
-                                                            )
+                                            // Informative hint for single multi-page PDF vs separate photos
+                                            Surface(
+                                                color = Color(0xFFEFF6FF),
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, Color(0xFFBFDBFE))
+                                            ) {
+                                                Text(
+                                                    text = tr(
+                                                        "💡 Tip: If your PDF already has both front & back pages, uploading 1 PDF in Front is enough. For separate images/files, upload Front & Back separately below.",
+                                                        "💡 सुझाव: अगर आपके PDF में आगे और पीछे दोनों पेज हैं, तो 1 PDF ही काफी है। अलग-अलग फोटो के लिए नीचे दोनों साइड अपलोड करें।"
+                                                    ),
+                                                    color = Color(0xFF1E40AF),
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(8.dp),
+                                                    lineHeight = 15.sp
+                                                )
+                                            }
+
+                                            // 1. FRONT SIDE SLOT
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFFDADDDE))
+                                                    .border(1.dp, Color(0xFFB0B7BA), RoundedCornerShape(10.dp))
+                                                    .padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = "1. " + tr("Front Side (Photo & Name)", "पहला भाग (फोटो व नाम)"),
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Slate900
+                                                        )
+                                                        if (familyAadharPhotoUri != null) {
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RentPaidGreen, modifier = Modifier.size(14.dp))
                                                         }
                                                     }
-                                                } else {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(48.dp)
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .background(Color(0xFFF1F5F9))
-                                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
-                                                            .clickable { fullscreenPreviewUri = familyAadharPhotoUri }
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            pendingAadharTarget = "FAMILY"
+                                                            aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
                                                     ) {
-                                                        AsyncImage(
-                                                            model = familyAadharPhotoUri,
-                                                            contentDescription = "Aadhaar Photo",
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentScale = ContentScale.Fit
+                                                        Icon(
+                                                            imageVector = if (familyAadharPhotoUri != null && FileCompressionUtils.isPdf(context, familyAadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
                                                         )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = if (familyAadharPhotoUri != null) tr("Change Front", "बदलें") else tr("Upload Front (JPG/PDF)", "अपलोड करें"),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                }
+
+                                                if (familyAadharPhotoUri != null) {
+                                                    val isPdfDoc = FileCompressionUtils.isPdf(context, familyAadharPhotoUri)
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (isPdfDoc) {
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(8.dp))
+                                                                    .clickable {
+                                                                        fullscreenPreviewUri = familyAadharPhotoUri
+                                                                        fullscreenSecondaryPreviewUri = familyAadharBackPhotoUri
+                                                                        fullscreenInitialTab = 0
+                                                                    },
+                                                                color = Color(0xFFFEF2F2),
+                                                                border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                shape = RoundedCornerShape(8.dp)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.PictureAsPdf,
+                                                                        contentDescription = "PDF Document",
+                                                                        tint = Color(0xFFDC2626),
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "PDF View",
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = Color(0xFF991B1B)
+                                                                    )
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(46.dp)
+                                                                    .clip(RoundedCornerShape(8.dp))
+                                                                    .background(Color(0xFFF1F5F9))
+                                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                                    .clickable {
+                                                                        fullscreenPreviewUri = familyAadharPhotoUri
+                                                                        fullscreenSecondaryPreviewUri = familyAadharBackPhotoUri
+                                                                        fullscreenInitialTab = 0
+                                                                    }
+                                                            ) {
+                                                                AsyncImage(
+                                                                    model = familyAadharPhotoUri,
+                                                                    contentDescription = "Aadhaar Front Photo",
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Fit
+                                                                )
+                                                            }
+                                                        }
+
+                                                        IconButton(
+                                                            onClick = { familyAadharPhotoUri = null },
+                                                            modifier = Modifier.size(28.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // 2. BACK SIDE SLOT
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFFDADDDE))
+                                                    .border(1.dp, Color(0xFFB0B7BA), RoundedCornerShape(10.dp))
+                                                    .padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = "2. " + tr("Back Side (Address / पता)", "पिछला भाग (पता / विवरण)"),
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Slate900
+                                                        )
+                                                        if (familyAadharBackPhotoUri != null) {
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RentPaidGreen, modifier = Modifier.size(14.dp))
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = tr("Optional if 2-page PDF", "यदि PDF में दोनों साइड हैं तो जरूरी नहीं"),
+                                                        fontSize = 10.sp,
+                                                        color = Color(0xFF64748B)
+                                                    )
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            pendingAadharTarget = "FAMILY_BACK"
+                                                            aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (familyAadharBackPhotoUri != null && FileCompressionUtils.isPdf(context, familyAadharBackPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = if (familyAadharBackPhotoUri != null) tr("Change Back", "बदलें") else tr("Upload Back (JPG/PDF)", "अपलोड करें"),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                }
+
+                                                if (familyAadharBackPhotoUri != null) {
+                                                    val isPdfDoc = FileCompressionUtils.isPdf(context, familyAadharBackPhotoUri)
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (isPdfDoc) {
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(8.dp))
+                                                                    .clickable {
+                                                                        fullscreenPreviewUri = familyAadharPhotoUri ?: familyAadharBackPhotoUri
+                                                                        fullscreenSecondaryPreviewUri = if (familyAadharPhotoUri != null) familyAadharBackPhotoUri else null
+                                                                        fullscreenInitialTab = if (familyAadharPhotoUri != null) 1 else 0
+                                                                    },
+                                                                color = Color(0xFFFEF2F2),
+                                                                border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                shape = RoundedCornerShape(8.dp)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.PictureAsPdf,
+                                                                        contentDescription = "PDF Document",
+                                                                        tint = Color(0xFFDC2626),
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "PDF View",
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = Color(0xFF991B1B)
+                                                                    )
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(46.dp)
+                                                                    .clip(RoundedCornerShape(8.dp))
+                                                                    .background(Color(0xFFF1F5F9))
+                                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                                    .clickable {
+                                                                        fullscreenPreviewUri = familyAadharPhotoUri ?: familyAadharBackPhotoUri
+                                                                        fullscreenSecondaryPreviewUri = if (familyAadharPhotoUri != null) familyAadharBackPhotoUri else null
+                                                                        fullscreenInitialTab = if (familyAadharPhotoUri != null) 1 else 0
+                                                                    }
+                                                            ) {
+                                                                AsyncImage(
+                                                                    model = familyAadharBackPhotoUri,
+                                                                    contentDescription = "Aadhaar Back Photo",
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Fit
+                                                                )
+                                                            }
+                                                        }
+
+                                                        IconButton(
+                                                            onClick = { familyAadharBackPhotoUri = null },
+                                                            modifier = Modifier.size(28.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1447,7 +1662,7 @@ fun AddRenterDialog(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(Color.White)
+                                                .background(Color(0xFFDADDDE))
                                                 .clickable { rentCycleType = "MONTH_1ST" }
                                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
@@ -1464,7 +1679,7 @@ fun AddRenterDialog(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(Color.White)
+                                                .background(Color(0xFFDADDDE))
                                                 .clickable { rentCycleType = "MOVE_IN_DATE" }
                                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
@@ -1731,6 +1946,7 @@ fun AddRenterDialog(
                                             tenantCategory = tenantCategory,
                                             familyAadharNumber = familyHeadAadhar.ifBlank { null },
                                             familyAadharPhotoUri = familyAadharPhotoUri,
+                                            familyAadharBackPhotoUri = familyAadharBackPhotoUri,
                                             villageStreet = villageStreet.trim(),
                                             postOffice = postOffice.trim(),
                                             policeStation = policeStation.trim(),
@@ -1806,6 +2022,7 @@ fun AddRenterDialog(
                     "PROFILE" -> profilePhotoUri = croppedUri.toString()
                     "METER" -> meterPhotoUri = croppedUri.toString()
                     "FAMILY_AADHAR" -> familyAadharPhotoUri = croppedUri.toString()
+                    "FAMILY_AADHAR_BACK" -> familyAadharBackPhotoUri = croppedUri.toString()
                     "ROOMMATE_AADHAR" -> {
                         val index = roommates.indexOfFirst { it.id == pendingAadharTarget }
                         if (index != -1) {
@@ -1823,8 +2040,14 @@ fun AddRenterDialog(
     fullscreenPreviewUri?.let { previewUri ->
         FullscreenImageViewerDialog(
             imageModel = previewUri,
+            secondaryImageModel = fullscreenSecondaryPreviewUri,
             title = tr("Aadhaar / Document Full View", "आधार / दस्तावेज पूरा देखें"),
-            onDismiss = { fullscreenPreviewUri = null }
+            initialTab = fullscreenInitialTab,
+            onDismiss = {
+                fullscreenPreviewUri = null
+                fullscreenSecondaryPreviewUri = null
+                fullscreenInitialTab = 0
+            }
         )
     }
 }

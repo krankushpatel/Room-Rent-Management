@@ -47,6 +47,10 @@ fun ExpensesScreen(
     }
     val thisMonthTotal = thisMonthExpenses.sumOf { it.amount }
     val allTimeTotal = expenses.sumOf { it.amount }
+    val thisMonthMainMeterElectricity = thisMonthExpenses.filter {
+        it.category.equals("Main Meter Electricity", ignoreCase = true) ||
+        it.category.contains("Main Meter", ignoreCase = true)
+    }.sumOf { it.amount }
 
     val filteredExpenses = expenses.filter { expense ->
         val matchesCategory = selectedCategoryFilter == "ALL" || expense.category.equals(selectedCategoryFilter, ignoreCase = true)
@@ -70,8 +74,8 @@ fun ExpensesScreen(
         ) {
             // Screen Top Header
             Surface(
-                color = colors.surfaceCard,
-                shadowElevation = 2.dp,
+                color = colors.background,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -127,6 +131,15 @@ fun ExpensesScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = if (colors.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
                                 )
+                                if (thisMonthMainMeterElectricity > 0) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "⚡ Main Bill: ₹${"%,.0f".format(thisMonthMainMeterElectricity)}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (colors.isDark) Color(0xFFFACC15) else Color(0xFFB45309)
+                                    )
+                                }
                             }
                         }
 
@@ -196,10 +209,11 @@ fun ExpensesScreen(
                 // Category Filter Chips
                 val filterOptions = listOf(
                     "ALL" to if (selectedLanguage == "HI") "सभी (All)" else "All",
+                    "Main Meter Electricity" to if (selectedLanguage == "HI") "⚡ मुख्य बिजली बिल" else "⚡ Main Meter",
                     "Maintenance" to if (selectedLanguage == "HI") "रखरखाव" else "Maintenance",
                     "Repair" to if (selectedLanguage == "HI") "मरम्मत" else "Repair",
                     "Utility" to if (selectedLanguage == "HI") "उपयोगिता" else "Utility",
-                    "Electricity Overhead" to if (selectedLanguage == "HI") "बिजली" else "Electricity",
+                    "Electricity Overhead" to if (selectedLanguage == "HI") "बिजली अन्य" else "Electricity Other",
                     "Water Pump" to if (selectedLanguage == "HI") "वाटर पंप" else "Water Pump",
                     "Misc" to if (selectedLanguage == "HI") "अन्य" else "Misc"
                 )
@@ -223,7 +237,7 @@ fun ExpensesScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Color(0xFFDC2626),
                                 selectedLabelColor = Color.White,
-                                containerColor = if (colors.isDark) colors.surfaceVariant else Color.White,
+                                containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
                                 labelColor = if (isSelected) Color.White else colors.textMuted
                             ),
                             border = FilterChipDefaults.filterChipBorder(
@@ -380,16 +394,25 @@ fun ExpenseItemCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val isMainMeter = expense.category == "Main Meter Electricity"
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (colors.isDark) Color(0xFF7F1D1D).copy(alpha = 0.4f) else Color(0xFFFEE2E2),
+                        color = if (isMainMeter) {
+                            if (colors.isDark) Color(0xFF854D0E).copy(alpha = 0.4f) else Color(0xFFFEF9C3)
+                        } else {
+                            if (colors.isDark) Color(0xFF7F1D1D).copy(alpha = 0.4f) else Color(0xFFFEE2E2)
+                        },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Payments,
+                                imageVector = if (isMainMeter) Icons.Default.Bolt else Icons.Default.Payments,
                                 contentDescription = null,
-                                tint = if (colors.isDark) Color(0xFFF87171) else Color(0xFFDC2626),
+                                tint = if (isMainMeter) {
+                                    if (colors.isDark) Color(0xFFFACC15) else Color(0xFFCA8A04)
+                                } else {
+                                    if (colors.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+                                },
                                 modifier = Modifier.size(20.dp)
                             )
                         }
