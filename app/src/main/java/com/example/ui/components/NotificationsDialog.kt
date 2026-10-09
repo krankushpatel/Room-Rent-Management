@@ -116,15 +116,17 @@ fun calculateAppNotifications(
         if (isMonthBillPending) {
             val nextMonthYear = RentBillingUtils.getNextBillMonthYear(renter, bills)
             val isFirstBill = renterBills.none { it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
+            val periodResult = RentBillingUtils.calculateBillingPeriod(renter, nextMonthYear)
+            val periodDates = "${periodResult.startDateFormatted} - ${periodResult.endDateFormatted}"
             val descHi = if (isFirstBill) {
-                "${namePrefixHi}1 महीना पूरा हो गया है, पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixHi}1 महीना पूरा हो गया है ($periodDates), पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
             } else {
-                "${namePrefixHi}महीना पूरा हो गया है ($nextMonthYear), नया बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixHi}महीना पूरा हो गया है ($periodDates), नया बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
             }
             val descEn = if (isFirstBill) {
-                "${namePrefixEn}1 month completed, please generate first bill (Rent: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixEn}1 month completed ($periodDates), please generate first bill (Rent: ₹${renter.monthlyRent.toInt()})"
             } else {
-                "${namePrefixEn}Month completed ($nextMonthYear), generate new bill (Rent: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixEn}Month completed ($periodDates), generate new bill (Rent: ₹${renter.monthlyRent.toInt()})"
             }
 
             list.add(

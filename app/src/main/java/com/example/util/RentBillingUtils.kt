@@ -14,7 +14,8 @@ data class BillingPeriodResult(
     val totalDaysInMonth: Int,      // e.g. 31
     val occupiedDays: Int,          // e.g. 17
     val calculatedRent: Double,     // Prorated or full monthly rent
-    val cycleLabel: String          // "Option A (1st of Month)" or "Option B (Custom Move-in Date)"
+    val cycleLabel: String,         // "Option A (1st of Month)" or "Option B (Custom Move-in Date)"
+    val endCalMillis: Long = 0L     // Exact timestamp (at start of end date) when this period completes
 )
 
 object RentBillingUtils {
@@ -101,12 +102,20 @@ object RentBillingUtils {
                 set(Calendar.MONTH, targetMonth)
                 val maxDays = getActualMaximum(Calendar.DAY_OF_MONTH)
                 set(Calendar.DAY_OF_MONTH, moveInDay.coerceAtMost(maxDays))
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
             }
 
             val endCal = (startCal.clone() as Calendar).apply {
                 add(Calendar.MONTH, 1)
                 val maxDays = getActualMaximum(Calendar.DAY_OF_MONTH)
                 set(Calendar.DAY_OF_MONTH, moveInDay.coerceAtMost(maxDays))
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
             }
 
             val startDay = startCal.get(Calendar.DAY_OF_MONTH)
@@ -129,7 +138,8 @@ object RentBillingUtils {
                 totalDaysInMonth = startCal.getActualMaximum(Calendar.DAY_OF_MONTH),
                 occupiedDays = startCal.getActualMaximum(Calendar.DAY_OF_MONTH),
                 calculatedRent = renter.monthlyRent,
-                cycleLabel = "Option B (Anniversary Cycle)"
+                cycleLabel = "Option B (Anniversary Cycle)",
+                endCalMillis = endCal.timeInMillis
             )
         } else {
             // ========================================================
@@ -139,13 +149,22 @@ object RentBillingUtils {
 
             if (isFirstMoveInMonth && moveInDay > 1) {
                 // Mid-month move-in prorated bill covering move-in date to 1st of next month
-                val startCal = moveInCal
+                val startCal = (moveInCal.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
                 val daysInMonth = startCal.getActualMaximum(Calendar.DAY_OF_MONTH)
                 val occupiedDays = (daysInMonth - moveInDay + 1).coerceAtLeast(1)
 
                 val endCal = (startCal.clone() as Calendar).apply {
                     add(Calendar.MONTH, 1)
                     set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
 
                 val startDay = startCal.get(Calendar.DAY_OF_MONTH)
@@ -170,7 +189,8 @@ object RentBillingUtils {
                     totalDaysInMonth = daysInMonth,
                     occupiedDays = occupiedDays,
                     calculatedRent = proratedRent,
-                    cycleLabel = "Option A (Prorated First Month)"
+                    cycleLabel = "Option A (Prorated First Month)",
+                    endCalMillis = endCal.timeInMillis
                 )
             } else {
                 // Standard 1st to 1st cycle
@@ -178,11 +198,19 @@ object RentBillingUtils {
                     set(Calendar.YEAR, targetYear)
                     set(Calendar.MONTH, targetMonth)
                     set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
 
                 val endCal = (startCal.clone() as Calendar).apply {
                     add(Calendar.MONTH, 1)
                     set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
 
                 val startMonthStr = MONTH_MAP[startCal.get(Calendar.MONTH)] ?: "Jan"
@@ -203,7 +231,8 @@ object RentBillingUtils {
                     totalDaysInMonth = startCal.getActualMaximum(Calendar.DAY_OF_MONTH),
                     occupiedDays = startCal.getActualMaximum(Calendar.DAY_OF_MONTH),
                     calculatedRent = renter.monthlyRent,
-                    cycleLabel = "Option A (1st of Month)"
+                    cycleLabel = "Option A (1st of Month)",
+                    endCalMillis = endCal.timeInMillis
                 )
             }
         }
@@ -335,65 +364,36 @@ object RentBillingUtils {
 
     /**
      * Checks if the renter has completed a full month cycle and a new bill is pending to be generated.
-     * Works for both:
-     * 1) New renters who haven't had their first bill generated yet.
-     * 2) Existing renters whose next billing cycle/month has arrived but no rent bill has been created for that cycle yet.
+     * The cycle is ONLY marked completed when today's date has reached or passed the end date of that billing period.
+     * If the cycle is currently ongoing (e.g. 2nd Oct to 2nd Nov and today is 9th Oct), it returns false.
      */
     fun isMonthCycleCompleted(renter: RenterEntity, bills: List<BillEntity>): Boolean {
         if (renter.status != "ACTIVE") return false
-        val now = Calendar.getInstance()
-        val currentYear = now.get(Calendar.YEAR)
-        val currentMonth = now.get(Calendar.MONTH)
-        val currentDay = now.get(Calendar.DAY_OF_MONTH)
 
-        val moveInCal = parseDate(renter.moveInDate)
-        val moveInYear = moveInCal.get(Calendar.YEAR)
-        val moveInMonth = moveInCal.get(Calendar.MONTH)
-        val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
-
-        if (moveInCal.after(now)) return false
-
-        // Check rent bills (bills that include room rent or aren't standalone utility-only)
-        val renterRentBills = bills.filter { it.renterId == renter.id && it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
-
-        if (renterRentBills.isEmpty()) {
-            // Case 1: First bill pending
-            val monthsDiff = (currentYear - moveInYear) * 12 + (currentMonth - moveInMonth)
-            if (renter.rentCycleType == "MOVE_IN_DATE") {
-                if (monthsDiff > 1) return true
-                if (monthsDiff == 1 && currentDay >= moveInDay) return true
-                return false
-            } else {
-                // Option A: 1st of every month
-                if (monthsDiff >= 1) return true
-                return false
-            }
-        } else {
-            // Case 2: Existing bills exist -> find latest billed month/cycle
-            val latestBillCal = renterRentBills.mapNotNull { bill ->
-                val parsed = parseMonthYear(bill.billMonthYear)
-                if (parsed != null) Pair(bill, parsed) else null
-            }.maxByOrNull { it.second.timeInMillis }?.second
-
-            if (latestBillCal == null) return false
-
-            val latestBilledYear = latestBillCal.get(Calendar.YEAR)
-            val latestBilledMonth = latestBillCal.get(Calendar.MONTH)
-
-            // Calculate months difference between now and the latest billed month
-            val monthsSinceLatestBill = (currentYear - latestBilledYear) * 12 + (currentMonth - latestBilledMonth)
-
-            if (renter.rentCycleType == "MOVE_IN_DATE") {
-                // Next cycle begins on moveInDay of the month following latestBilledMonth
-                if (monthsSinceLatestBill > 1) return true
-                if (monthsSinceLatestBill == 1 && currentDay >= moveInDay) return true
-                return false
-            } else {
-                // Option A: 1st of every month - next cycle is due on the 1st of any new calendar month
-                if (monthsSinceLatestBill >= 1) return true
-                return false
-            }
+        val todayCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }
+
+        val moveInCal = parseDate(renter.moveInDate).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (moveInCal.after(todayCal)) return false
+
+        // Determine what the next unbilled cycle month/year is (e.g. "October 2026")
+        val nextMonthYear = getNextBillMonthYear(renter, bills)
+
+        // Calculate the exact billing period for this next cycle
+        val periodResult = calculateBillingPeriod(renter, nextMonthYear)
+        if (periodResult.endCalMillis <= 0L) return false
+
+        // The month cycle is completed ONLY IF today is on or after the end date of that billing cycle!
+        return todayCal.timeInMillis >= periodResult.endCalMillis
     }
 }
 
