@@ -423,8 +423,8 @@ fun MainAppScreen(
                 showCollectPaymentDialog = false
                 selectedCollectRenter = null
             },
-            onConfirmPayment = { renterId, amount, mode, remarks, paymentDateMs, paymentCategory ->
-                viewModel.recordPayment(renterId, amount, mode, remarks, paymentDateMs, paymentCategory)
+            onConfirmPayment = { renterId, amount, mode, remarks, paymentDateMs, paymentCategory, transactionRef ->
+                viewModel.recordPayment(renterId, amount, mode, remarks, paymentDateMs, paymentCategory, transactionRef)
                 showCollectPaymentDialog = false
                 selectedCollectRenter = null
             }

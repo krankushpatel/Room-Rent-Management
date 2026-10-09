@@ -519,6 +519,7 @@ object ExcelWorkbookGenerator {
             "Date & Time" to 3,
             "Amount Paid (₹)" to 3,
             "Payment Mode" to 3,
+            "UTR / Ref No" to 3,
             "Linked Bill" to 3,
             "Remarks / Notes" to 3
         )
@@ -532,6 +533,7 @@ object ExcelWorkbookGenerator {
                     pay.paymentDateFormatted to 5,
                     pay.amountPaid to 6,
                     pay.paymentMode to 5,
+                    pay.transactionRef.ifBlank { "-" } to 5,
                     (pay.billId?.let { "#$it" } ?: "-") to 5,
                     pay.remarks to 5
                 )

@@ -201,9 +201,9 @@ object DataExportUtils {
         sb.append("----------------------------------------------------------------------------------------\n")
         sb.append("💰 SECTION 3: PAYMENT COLLECTION LEDGER (भुगतान व रसीद रिकॉर्ड)\n")
         sb.append("----------------------------------------------------------------------------------------\n")
-        sb.append("Payment ID,Date & Time,Room No,Renter Name,Amount Paid (₹),Payment Mode,Linked Bill ID,Remarks\n")
+        sb.append("Payment ID,Date & Time,Room No,Renter Name,Amount Paid (₹),Payment Mode,UTR / Ref No,Linked Bill ID,Remarks\n")
         if (payments.isEmpty()) {
-            sb.append("No payments recorded yet,,,,,,,\n")
+            sb.append("No payments recorded yet,,,,,,,,\n")
         } else {
             payments.sortedByDescending { it.paymentDate }.forEach { p ->
                 sb.append("#").append(p.id).append(",")
@@ -212,6 +212,7 @@ object DataExportUtils {
                     .append(escapeCsv(p.renterName)).append(",")
                     .append(p.amountPaid).append(",")
                     .append(escapeCsv(p.paymentMode)).append(",")
+                    .append(escapeCsv(p.transactionRef)).append(",")
                     .append(p.billId?.let { "#$it" } ?: "-").append(",")
                     .append(escapeCsv(p.remarks)).append("\n")
             }
@@ -330,7 +331,7 @@ object DataExportUtils {
     fun exportPaymentsOnly(context: Context, payments: List<PaymentLogEntity>): File {
         val timestamp = fileDateFormat.format(Date())
         val sb = StringBuilder()
-        sb.append("Payment ID,Date & Time,Room No,Renter Name,Amount Paid (₹),Payment Mode,Linked Bill ID,Remarks\n")
+        sb.append("Payment ID,Date & Time,Room No,Renter Name,Amount Paid (₹),Payment Mode,UTR / Ref No,Linked Bill ID,Remarks\n")
         payments.sortedByDescending { it.paymentDate }.forEach { p ->
             sb.append("#").append(p.id).append(",")
                 .append(escapeCsv(p.paymentDateFormatted)).append(",")
@@ -338,6 +339,7 @@ object DataExportUtils {
                 .append(escapeCsv(p.renterName)).append(",")
                 .append(p.amountPaid).append(",")
                 .append(escapeCsv(p.paymentMode)).append(",")
+                .append(escapeCsv(p.transactionRef)).append(",")
                 .append(p.billId?.let { "#$it" } ?: "-").append(",")
                 .append(escapeCsv(p.remarks)).append("\n")
         }

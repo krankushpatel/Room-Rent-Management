@@ -222,7 +222,7 @@ fun RenterHistoryDialog(
             Room No: ${payment.roomNumber}
             Amount Paid: ₹${"%,.0f".format(payment.amountPaid)}
             Payment Mode: ${payment.paymentMode}
-            Date: ${payment.paymentDateFormatted}
+            ${if (payment.transactionRef.isNotBlank()) "UTR / Ref No: ${payment.transactionRef}\n            " else ""}Date: ${payment.paymentDateFormatted}
             Remarks: ${payment.remarks.ifBlank { "N/A" }}
             --------------------------------
             Status: ✓ Verified & Recorded
@@ -1038,6 +1038,16 @@ fun RenterHistoryDialog(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
+                                                        if (payment.transactionRef.isNotBlank()) {
+                                                            Text(
+                                                                text = "UTR / Ref: ${payment.transactionRef}",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = Color(0xFF1D4ED8),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                         if (payment.remarks.isNotBlank()) {
                                                             Text(
                                                                 text = "Note: ${payment.remarks}",
@@ -2462,6 +2472,34 @@ fun RenterHistoryDialog(
                                         fontWeight = FontWeight.Bold,
                                         color = Slate900
                                     )
+                                }
+                            }
+
+                            // UTR / Transaction Ref No
+                            if (payment.transactionRef.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "UTR / संदर्भ संख्या (Ref):" else "UTR / Reference No:",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = Color(0xFFEFF6FF),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBFDBFE))
+                                    ) {
+                                        Text(
+                                            text = payment.transactionRef,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF1D4ED8),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
 

@@ -429,7 +429,8 @@ class FirestoreSyncRepository(
             paymentDate = doc.getLong("paymentDate") ?: System.currentTimeMillis(),
             paymentDateFormatted = doc.getString("paymentDateFormatted") ?: "",
             billId = doc.getLong("billId")?.toInt(),
-            remarks = doc.getString("remarks") ?: ""
+            remarks = doc.getString("remarks") ?: "",
+            transactionRef = doc.getString("transactionRef") ?: ""
         )
     }
 
@@ -838,7 +839,8 @@ class FirestoreSyncRepository(
             "paymentDate" to payment.paymentDate,
             "paymentDateFormatted" to payment.paymentDateFormatted,
             "billId" to payment.billId,
-            "remarks" to payment.remarks
+            "remarks" to payment.remarks,
+            "transactionRef" to payment.transactionRef
         )
         db?.collection("users")?.document(userId)
             ?.collection("payments")?.document(payment.id.toString())

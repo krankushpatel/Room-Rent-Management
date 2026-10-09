@@ -679,6 +679,14 @@ fun ReportsScreen(
                                                 fontSize = 11.sp,
                                                 color = colors.textMuted
                                             )
+                                            if (payment.transactionRef.isNotBlank()) {
+                                                Text(
+                                                    text = "UTR / Ref: ${payment.transactionRef}",
+                                                    fontSize = 11.sp,
+                                                    color = Color(0xFF2563EB),
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
                                             if (payment.remarks.isNotBlank()) {
                                                 Text(
                                                     text = "Note: ${payment.remarks}",

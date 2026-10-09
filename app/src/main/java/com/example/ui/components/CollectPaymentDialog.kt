@@ -57,7 +57,7 @@ fun CollectPaymentDialog(
     preSelectedRenter: RenterEntity? = null,
     selectedLanguage: String = "EN",
     onDismiss: () -> Unit,
-    onConfirmPayment: (renterId: Int, amount: Double, paymentMode: String, remarks: String, paymentDateMs: Long, paymentCategory: String) -> Unit
+    onConfirmPayment: (renterId: Int, amount: Double, paymentMode: String, remarks: String, paymentDateMs: Long, paymentCategory: String, transactionRef: String) -> Unit
 ) {
     val isHindi = selectedLanguage == "HI"
     val context = LocalContext.current
@@ -103,6 +103,7 @@ fun CollectPaymentDialog(
 
     var selectedMode by remember { mutableStateOf("UPI") }
     var remarks by remember { mutableStateOf("") }
+    var transactionRef by remember { mutableStateOf("") }
 
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
     var paymentDateCal by remember { mutableStateOf(Calendar.getInstance()) }
@@ -666,6 +667,55 @@ fun CollectPaymentDialog(
                         textStyle = TextStyle(color = Color(0xFF0F172A), fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     )
 
+                    // UTR / Transaction Reference Number (Optional)
+                    OutlinedTextField(
+                        value = transactionRef,
+                        onValueChange = {
+                            if (it.length <= 40) {
+                                transactionRef = it
+                            }
+                        },
+                        label = {
+                            Text(
+                                when (selectedMode) {
+                                    "UPI" -> if (isHindi) "UTR / लेनदेन संख्या (वैकल्पिक)" else "UPI UTR / Ref No (Optional)"
+                                    "BANK_TRANSFER" -> if (isHindi) "बैंक संदर्भ / UTR नं (वैकल्पिक)" else "Bank Ref / UTR No (Optional)"
+                                    "CHEQUE" -> if (isHindi) "चेक नंबर (वैकल्पिक)" else "Cheque No (Optional)"
+                                    else -> if (isHindi) "रसीद / संदर्भ संख्या (वैकल्पिक)" else "Receipt / Ref No (Optional)"
+                                }
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                when (selectedMode) {
+                                    "UPI" -> if (isHindi) "उदा. 12-अंकों का UPI UTR (4028...)" else "e.g. 12-digit UTR (4028...)"
+                                    "BANK_TRANSFER" -> if (isHindi) "उदा. IMPS / NEFT संदर्भ संख्या" else "e.g. IMPS / NEFT ref"
+                                    "CHEQUE" -> if (isHindi) "उदा. 000142" else "e.g. 000142"
+                                    else -> if (isHindi) "उदा. RCPT-102" else "e.g. Voucher / Receipt#"
+                                }
+                            )
+                        },
+                        trailingIcon = {
+                            if (transactionRef.isNotBlank()) {
+                                IconButton(onClick = { transactionRef = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear UTR",
+                                        tint = Color(0xFF94A3B8),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("collect_payment_utr_input"),
+                        shape = RoundedCornerShape(10.dp),
+                        singleLine = true,
+                        colors = appOutlinedTextFieldColors(),
+                        textStyle = TextStyle(color = Color(0xFF0F172A), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    )
+
                     // Notes (Optional)
                     OutlinedTextField(
                         value = remarks,
@@ -736,7 +786,7 @@ fun CollectPaymentDialog(
                                     return@Button
                                 }
 
-                                onConfirmPayment(renter.id, amount, selectedMode, remarks, paymentDateCal.timeInMillis, selectedCategory)
+                                onConfirmPayment(renter.id, amount, selectedMode, remarks, paymentDateCal.timeInMillis, selectedCategory, transactionRef.trim())
                             },
                             modifier = Modifier
                                 .weight(1f)

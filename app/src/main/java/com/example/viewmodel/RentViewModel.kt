@@ -426,10 +426,11 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         paymentMode: String,
         remarks: String,
         paymentDateMs: Long = System.currentTimeMillis(),
-        paymentCategory: String = "RENT"
+        paymentCategory: String = "RENT",
+        transactionRef: String = ""
     ) {
         viewModelScope.launch {
-            repository.recordPayment(renterId, amount, paymentMode, remarks, paymentDateMs, paymentCategory)
+            repository.recordPayment(renterId, amount, paymentMode, remarks, paymentDateMs, paymentCategory, transactionRef)
             val updatedRenter = repository.getRenterById(renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)

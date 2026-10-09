@@ -14,5 +14,6 @@ data class PaymentLogEntity(
     val paymentDate: Long = System.currentTimeMillis(),
     val paymentDateFormatted: String,
     val billId: Int? = null,
-    val remarks: String = ""
+    val remarks: String = "",
+    val transactionRef: String = "" // UTR number, UPI Ref, Cheque No, Bank Ref
 )

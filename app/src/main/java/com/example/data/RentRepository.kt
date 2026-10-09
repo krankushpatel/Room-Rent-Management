@@ -172,7 +172,8 @@ class RentRepository(private val rentDao: RentDao) {
         paymentMode: String,
         remarks: String,
         paymentDateMs: Long = System.currentTimeMillis(),
-        paymentCategory: String = "RENT" // "ADVANCE" or "RENT"
+        paymentCategory: String = "RENT", // "ADVANCE" or "RENT"
+        transactionRef: String = ""
     ) {
         val renter = rentDao.getRenterById(renterId) ?: return
         val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
@@ -201,7 +202,8 @@ class RentRepository(private val rentDao: RentDao) {
                 paymentDate = paymentDateMs,
                 paymentDateFormatted = dateStr,
                 billId = null,
-                remarks = defaultNote
+                remarks = defaultNote,
+                transactionRef = transactionRef.trim()
             )
             rentDao.insertPayment(secPaymentLog)
 
@@ -221,7 +223,8 @@ class RentRepository(private val rentDao: RentDao) {
                     paymentDateMs = paymentDateMs,
                     dateStr = dateStr,
                     paymentCategory = "RENT",
-                    remarks = "Surplus payment from advance (₹${"%,.0f".format(surplus)})"
+                    remarks = "Surplus payment from advance (₹${"%,.0f".format(surplus)})",
+                    transactionRef = transactionRef.trim()
                 )
             }
         } else {
@@ -233,7 +236,8 @@ class RentRepository(private val rentDao: RentDao) {
                 paymentDateMs = paymentDateMs,
                 dateStr = dateStr,
                 paymentCategory = paymentCategory,
-                remarks = remarks
+                remarks = remarks,
+                transactionRef = transactionRef.trim()
             )
         }
     }
@@ -245,7 +249,8 @@ class RentRepository(private val rentDao: RentDao) {
         paymentDateMs: Long,
         dateStr: String,
         paymentCategory: String,
-        remarks: String
+        remarks: String,
+        transactionRef: String = ""
     ) {
         val renterId = renter.id
         val rawUnpaidBills = rentDao.getUnpaidBillsForRenter(renterId)
@@ -333,7 +338,8 @@ class RentRepository(private val rentDao: RentDao) {
             paymentDate = paymentDateMs,
             paymentDateFormatted = dateStr,
             billId = targetBillId,
-            remarks = finalRemarks
+            remarks = finalRemarks,
+            transactionRef = transactionRef
         )
         rentDao.insertPayment(paymentLog)
 
