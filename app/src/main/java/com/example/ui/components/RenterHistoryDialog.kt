@@ -899,18 +899,28 @@ fun RenterHistoryDialog(
                                                         modifier = Modifier.padding(start = 8.dp)
                                                     ) {
                                                         val currentBillNet = (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge - bill.advanceAdjusted).coerceAtLeast(0.0)
-                                                        val consolidatedBill = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
+                                                        val billCharges = if (bill.totalBillAmount > 0.0) bill.totalBillAmount else (if (currentBillNet > 0.0) currentBillNet else (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge))
                                                         Text(
-                                                            text = "+₹${"%,.0f".format(consolidatedBill)}",
+                                                            text = "+₹${"%,.0f".format(billCharges)}",
                                                             fontWeight = FontWeight.ExtraBold,
                                                             fontSize = 15.sp,
                                                             color = if (isUtilityOnly) Color(0xFFD97706) else RentDueRed,
                                                             maxLines = 1
                                                         )
+                                                        val statusLabel = when (bill.status) {
+                                                            "PAID" -> "✓ PAID"
+                                                            "PARTIAL" -> "Partial"
+                                                            else -> "✓ Billed"
+                                                        }
+                                                        val statusColor = when (bill.status) {
+                                                            "PAID" -> RentPaidGreen
+                                                            "PARTIAL" -> Color(0xFFD97706)
+                                                            else -> if (isUtilityOnly) Color(0xFFD97706) else RentDueRed
+                                                        }
                                                         Text(
-                                                            text = if (bill.status == "PAID") "✓ PAID" else "✓ Billed",
+                                                            text = statusLabel,
                                                             fontSize = 11.sp,
-                                                            color = if (bill.status == "PAID") RentPaidGreen else (if (isUtilityOnly) Color(0xFFD97706) else RentDueRed),
+                                                            color = statusColor,
                                                             fontWeight = FontWeight.Bold,
                                                             maxLines = 1
                                                         )
@@ -1835,7 +1845,7 @@ fun RenterHistoryDialog(
         val isUtilityOnly = bill.billType == "UTILITY_ONLY"
         val currentBillNet = (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge - bill.advanceAdjusted).coerceAtLeast(0.0)
         val consolidatedTotal = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
-        val unpaidBalance = (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
+        val unpaidBalance = if (bill.status == "PAID") 0.0 else (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
         val billDateStr = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
 
         Dialog(
@@ -2113,18 +2123,43 @@ fun RenterHistoryDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (isHindi) "कुल देय राशि (Total Bill):" else "Total Payable:",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate900
-                                )
-                                Text(
-                                    text = "₹${"%,.0f".format(consolidatedTotal)}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF2563EB)
-                                )
+                                if (bill.status == "PAID") {
+                                    Text(
+                                        text = if (isHindi) "बिल स्थिति:" else "Bill Status:",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                    Text(
+                                        text = if (isHindi) "✓ पूर्ण चुकता (PAID)" else "✓ FULLY PAID",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = RentPaidGreen
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (isHindi) "कुल देय राशि (Total Bill):" else "Total Payable:",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                    Text(
+                                        text = "₹${"%,.0f".format(consolidatedTotal)}",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF2563EB)
+                                    )
+                                }
+                            }
+
+                            if (bill.status == "PAID" && bill.paidAmount <= 0.0 && bill.advanceAdjusted > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (isHindi) "भुगतान स्रोत:" else "Payment Source:", fontSize = 12.sp, color = RentPaidGreen)
+                                    Text(if (isHindi) "एडवांस क्रेडिट से चुकता" else "Covered by Advance Credit", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = RentPaidGreen)
+                                }
                             }
 
                             if (bill.paidAmount > 0) {

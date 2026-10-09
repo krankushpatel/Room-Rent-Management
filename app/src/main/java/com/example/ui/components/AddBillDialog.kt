@@ -134,6 +134,11 @@ fun AddBillDialog(
         selectedRenter?.let { RentBillingUtils.calculateBillingPeriod(it, billMonthYear) }
     }
 
+    val existingBillForPeriod = remember(selectedRenter, billMonthYear, bills) {
+        val rId = selectedRenter?.id ?: return@remember null
+        bills.find { it.renterId == rId && it.billMonthYear.equals(billMonthYear.trim(), ignoreCase = true) }
+    }
+
     LaunchedEffect(selectedRenter, bills) {
         selectedRenter?.let { renter ->
             val nextMonthYear = RentBillingUtils.getNextBillMonthYear(renter, bills)
@@ -236,6 +241,29 @@ fun AddBillDialog(
                                         selectedRenter = renter
                                         expandedRenterDropdown = false
                                     }
+                                )
+                            }
+                        }
+                    }
+
+                    if (existingBillForPeriod != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFEF2F2),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFECACA)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("⚠️", fontSize = 16.sp)
+                                Text(
+                                    text = if (isHindi) "चेतावनी: $billMonthYear का बिल पहले से मौजूद है! (₹${existingBillForPeriod.totalBillAmount.toInt()})" else "Notice: A bill for $billMonthYear already exists! (₹${existingBillForPeriod.totalBillAmount.toInt()})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF991B1B)
                                 )
                             }
                         }
@@ -593,10 +621,11 @@ fun AddBillDialog(
                                         errorMessage = if (isHindi) "कृपया मीटर रीडिंग या पानी शुल्क दर्ज करें" else "Please enter current meter reading or water charges"
                                         return@Button
                                     }
-                                    if (currMeter > 0 && currMeter < prevMeter) {
-                                        errorMessage = if (isHindi) "वर्तमान रीडिंग पिछली रीडिंग ($prevMeter) से कम नहीं हो सकती" else "Current meter cannot be less than previous meter ($prevMeter)"
-                                        return@Button
-                                    }
+                                }
+
+                                if ((selectedBillType == "COMBINED" || selectedBillType == "UTILITY_ONLY") && currMeter > 0 && currMeter < prevMeter) {
+                                    errorMessage = if (isHindi) "वर्तमान रीडिंग पिछली रीडिंग ($prevMeter) से कम नहीं हो सकती" else "Current meter cannot be less than previous meter ($prevMeter)"
+                                    return@Button
                                 }
 
                                 val periodResult = RentBillingUtils.calculateBillingPeriod(renter, billMonthYear)
@@ -631,7 +660,7 @@ fun AddBillDialog(
                                     previousDueAmount = previousDue,
                                     advanceAdjusted = advanceToAdjust,
                                     totalBillAmount = netCurrentBillCharges,
-                                    paidAmount = if (isFullyCovered) currentBillCharges else 0.0,
+                                    paidAmount = 0.0,
                                     billingPeriod = billPeriodStr,
                                     dueDate = "10 $billMonthYear",
                                     status = if (isFullyCovered) "PAID" else "UNPAID",

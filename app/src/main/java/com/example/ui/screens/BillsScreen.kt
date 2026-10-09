@@ -101,7 +101,7 @@ fun BillsScreen(
         monthBills.sumOf { bill ->
             val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
             val netCurrentCharges = (currentCharges - bill.advanceAdjusted).coerceAtLeast(0.0)
-            maxOf(bill.totalBillAmount, netCurrentCharges + bill.previousDueAmount)
+            if (bill.totalBillAmount > 0.0) bill.totalBillAmount else netCurrentCharges
         }
     }
     val totalCollected = remember(monthBills) {
@@ -766,13 +766,29 @@ fun BillsScreen(
                                         if (bill.advanceAdjusted > 0) {
                                             BillRow(if (isHindi) "एडवांस से समायोजित" else "Advance Credit Adjusted", "- ₹${"%,.0f".format(bill.advanceAdjusted)}", isHighlight = false, colors = colors)
                                         }
+                                        if (bill.paidAmount > 0) {
+                                            BillRow(if (isHindi) "जमा की गई राशि" else "Amount Paid", "₹${"%,.0f".format(bill.paidAmount)}", isHighlight = false, colors = colors)
+                                        }
                                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
-                                            Text("₹${"%,.0f".format(consolidatedTotal)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = colors.rentDueText)
+                                            if (bill.status == "PAID") {
+                                                Text(if (isHindi) "बिल स्थिति" else "BILL STATUS", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                                Text(if (isHindi) "✓ पूर्ण भुगतान (PAID)" else "✓ FULLY PAID", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = RentPaidGreen)
+                                            } else if (bill.status == "PARTIAL") {
+                                                val remaining = (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
+                                                Column(horizontalAlignment = Alignment.Start) {
+                                                    Text(if (isHindi) "शेष देय राशि" else "REMAINING DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                                    Text(if (isHindi) "(जमा: ₹${"%,.0f".format(bill.paidAmount)})" else "(Paid: ₹${"%,.0f".format(bill.paidAmount)})", fontSize = 11.sp, color = RentPaidGreen, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                Text("₹${"%,.0f".format(remaining)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFFD97706))
+                                            } else {
+                                                Text(if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textPrimary)
+                                                Text("₹${"%,.0f".format(consolidatedTotal)}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = colors.rentDueText)
+                                            }
                                         }
                                     }
                                 }
@@ -803,7 +819,7 @@ fun BillsScreen(
                                     ) {
                                         Icon(imageVector = Icons.Default.Message, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (isHindi) "बिल रसीद भेजें" else "Send Bill Receipt", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(if (bill.status == "PAID") (if (isHindi) "रसीद भेजें" else "Send Receipt") else (if (isHindi) "बिल रसीद भेजें" else "Send Bill Receipt"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -869,8 +885,15 @@ private fun shareBillReceipt(context: Context, bill: BillEntity, isHindi: Boolea
         }
     }.trimEnd()
 
-    val dueStatus = if (bill.status == "PAID") (if (isHindi) "✓ चुकता (PAID)" else "✓ PAID") else (if (isHindi) "• बाकी (DUE)" else "• DUE / UNPAID")
-    val pleasePay = if (isHindi) "कृपया Google Pay / PhonePe / Cash द्वारा भुगतान करें।\nधन्यवाद!" else "Please pay via Google Pay / PhonePe / Cash.\nThank you!"
+    val dueStatus = if (bill.status == "PAID") (if (isHindi) "✓ चुकता (PAID)" else "✓ FULLY PAID") else (if (isHindi) "• बाकी (DUE)" else "• DUE / UNPAID")
+    val paidDetails = if (bill.paidAmount > 0) (if (isHindi) "\n- जमा की गई राशि: ₹${"%,.0f".format(bill.paidAmount)}" else "\n- Amount Paid: ₹${"%,.0f".format(bill.paidAmount)}") else ""
+    val pleasePay = if (bill.status == "PAID") {
+        if (isHindi) "भुगतान सफलतापूर्वक प्राप्त हुआ। धन्यवाद!" else "Payment received successfully. Thank you!"
+    } else {
+        if (isHindi) "कृपया Google Pay / PhonePe / Cash द्वारा भुगतान करें।\nधन्यवाद!" else "Please pay via Google Pay / PhonePe / Cash.\nThank you!"
+    }
+
+    val totalLabel = if (bill.status == "PAID") (if (isHindi) "कुल बिल राशि" else "TOTAL BILL AMOUNT") else (if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE")
 
     val message = """
         $receiptTitle
@@ -879,9 +902,9 @@ private fun shareBillReceipt(context: Context, bill: BillEntity, isHindi: Boolea
         ${if (isHindi) "बिल विवरण" else "Bill Details"}: ${bill.billMonthYear}$billingPeriodStr
         ${if (isHindi) "अंतिम तिथि" else "Due Date"}: ${bill.dueDate}
         
-        $chargesLines$prevDueStr$advanceStr
+        $chargesLines$prevDueStr$advanceStr$paidDetails
         
-        *${if (isHindi) "कुल देय राशि" else "TOTAL AMOUNT DUE"}: ₹${"%,.0f".format(consolidatedTotal)}*
+        *$totalLabel: ₹${"%,.0f".format(consolidatedTotal)}*
         ${if (isHindi) "स्थिति" else "Status"}: $dueStatus
         
         $pleasePay

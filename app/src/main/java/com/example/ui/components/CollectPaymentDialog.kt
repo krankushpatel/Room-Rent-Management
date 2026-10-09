@@ -298,6 +298,7 @@ fun CollectPaymentDialog(
                         ) {
                             val displayCategoryText = when (selectedCategory) {
                                 "ADVANCE" -> if (isHindi) "🛡️ एडवांस / सिक्योरिटी ${if (pendingSecurity > 0) "(₹${pendingSecurity.toInt()} बाकी)" else ""}" else "🛡️ Advance / Security ${if (pendingSecurity > 0) "(Due: ₹${pendingSecurity.toInt()})" else ""}"
+                                "ADVANCE_RENT" -> if (isHindi) "💰 अग्रिम किराया (Advance Rent Credit)" else "💰 Advance Rent Credit"
                                 "ELECTRICITY" -> if (isHindi) "⚡ केवल बिजली व पानी बिल ${if (dueBreakdown.utilityDue > 0) "(₹${dueBreakdown.utilityDue.toInt()} बाकी)" else ""}" else "⚡ Electricity & Water Bill ${if (dueBreakdown.utilityDue > 0) "(Due: ₹${dueBreakdown.utilityDue.toInt()})" else ""}"
                                 "RENT" -> if (isHindi) "🏠 केवल रूम रेंट ${if (dueBreakdown.rentDue > 0) "(₹${dueBreakdown.rentDue.toInt()} बाकी)" else ""}" else "🏠 Room Rent Only ${if (dueBreakdown.rentDue > 0) "(Due: ₹${dueBreakdown.rentDue.toInt()})" else ""}"
                                 else -> if (isHindi) "🧾 कुल बकाया (रेंट + बिजली) (₹${rentDue.toInt()})" else "🧾 Total Bill / Combined (₹${rentDue.toInt()})"
@@ -413,6 +414,24 @@ fun CollectPaymentDialog(
                                             expandedCategoryDropdown = false
                                         }
                                     )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isHindi) "💰 अग्रिम किराया जमा (Advance Rent Credit)" else "💰 Advance Rent Credit",
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF6B21A8),
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        colors = MenuDefaults.itemColors(
+                                            textColor = Color(0xFF6B21A8)
+                                        ),
+                                        onClick = {
+                                            selectedCategory = "ADVANCE_RENT"
+                                            amountText = ""
+                                            expandedCategoryDropdown = false
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -421,14 +440,17 @@ fun CollectPaymentDialog(
                     // Due Info Banner with Rent & Electricity breakdown
                     selectedRenter?.let { renter ->
                         val isAdv = selectedCategory == "ADVANCE"
+                        val isAdvRent = selectedCategory == "ADVANCE_RENT"
                         val activeDue = when (selectedCategory) {
                             "ADVANCE" -> pendingSecurity
+                            "ADVANCE_RENT" -> 0.0
                             "ELECTRICITY" -> if (dueBreakdown.utilityDue > 0) dueBreakdown.utilityDue else rentDue
                             "RENT" -> if (dueBreakdown.rentDue > 0) dueBreakdown.rentDue else rentDue
                             else -> rentDue
                         }
                         val labelText = when (selectedCategory) {
                             "ADVANCE" -> if (isHindi) "सिक्योरिटी बकाया:" else "Pending Security Deposit:"
+                            "ADVANCE_RENT" -> if (isHindi) "अग्रिम किराया जमा:" else "Advance Rent Credit:"
                             "ELECTRICITY" -> if (isHindi) "बिजली/पानी बिल बकाया:" else "Electricity/Water Due:"
                             "RENT" -> if (isHindi) "कमरा किराया बकाया:" else "Room Rent Due:"
                             else -> if (isHindi) "कुल बकाया राशि:" else "Total Balance Due:"

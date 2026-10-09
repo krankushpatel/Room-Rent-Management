@@ -97,19 +97,29 @@ fun LedgerOverviewCards(
                             horizontalAlignment = Alignment.Start,
                             modifier = Modifier.weight(1f)
                         ) {
+                            val hasSecDue = state.pendingSecurityDeposit > 0
                             Text(
-                                text = "Total Rent Due",
+                                text = if (hasSecDue) "Total Outstanding" else "Total Rent Due",
                                 color = colors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "₹${"%,.0f".format(state.totalRentDue)}",
+                                text = "₹${"%,.0f".format(state.totalOutstanding)}",
                                 color = if (colors.isDark) colors.rentDueText else RentDueRed,
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Black
                             )
+                            if (hasSecDue) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Rent: ₹${state.totalRentDue.toInt()} • Sec: ₹${state.pendingSecurityDeposit.toInt()}",
+                                    color = colors.textMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
 
                         // Middle Column: Collection Speedometer / Gauge

@@ -23,6 +23,8 @@ import com.example.data.AppPreferences
 
 data class LedgerOverviewState(
     val totalRentDue: Double = 0.0,
+    val pendingSecurityDeposit: Double = 0.0,
+    val totalOutstanding: Double = 0.0,
     val receivedThisMonth: Double = 0.0,
     val totalExpected: Double = 0.0,
     val collectionPercentage: Float = 0f,
@@ -97,13 +99,15 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         ledgerOverview = combine(allRenters, allBills, allPayments, allRooms) { renters, bills, payments, rooms ->
-            val totalDue = renters.filter { it.status == "ACTIVE" }
-                .sumOf { r ->
-                    val rBills = bills.filter { b -> b.renterId == r.id }
-                    val rPendingAdv = (r.totalSecurityAgreed - r.securityPaid).coerceAtLeast(0.0)
-                    val rRentDue = if (rBills.isEmpty()) 0.0 else r.currentDueBalance.coerceAtLeast(0.0)
-                    rPendingAdv + rRentDue
-                }
+            val activeRenters = renters.filter { it.status == "ACTIVE" }
+            val billRentDue = activeRenters.sumOf { r ->
+                val rBills = bills.filter { b -> b.renterId == r.id }
+                if (rBills.isEmpty()) 0.0 else r.currentDueBalance.coerceAtLeast(0.0)
+            }
+            val pendingSecurity = activeRenters.sumOf { r ->
+                (r.totalSecurityAgreed - r.securityPaid).coerceAtLeast(0.0)
+            }
+            val totalOutstanding = billRentDue + pendingSecurity
 
             val calendar = Calendar.getInstance()
             val currentMonth = calendar.get(Calendar.MONTH)
@@ -115,21 +119,22 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             }
             val received = monthPayments.sumOf { it.amountPaid }
 
-            val totalMonthlyExpected = renters.filter { it.status == "ACTIVE" }.sumOf { it.monthlyRent }
+            val totalMonthlyExpected = activeRenters.sumOf { it.monthlyRent }
             val percentage = if (totalMonthlyExpected > 0) {
                 ((received / totalMonthlyExpected) * 100).coerceIn(0.0, 100.0).toFloat()
             } else {
                 0f
             }
 
-            val activeRenters = renters.filter { it.status == "ACTIVE" }
             val occupiedRoomNumbers = activeRenters.map { it.roomNumber.trim().lowercase() }.toSet()
             val vacantCount = rooms.count { room -> !room.isOccupied && !occupiedRoomNumbers.contains(room.roomNumber.trim().lowercase()) }
             val activeRentersCount = activeRenters.size
             val totalRoomsCount = maxOf(rooms.size, occupiedRoomNumbers.size)
 
             LedgerOverviewState(
-                totalRentDue = totalDue,
+                totalRentDue = billRentDue,
+                pendingSecurityDeposit = pendingSecurity,
+                totalOutstanding = totalOutstanding,
                 receivedThisMonth = received,
                 totalExpected = totalMonthlyExpected,
                 collectionPercentage = percentage,
