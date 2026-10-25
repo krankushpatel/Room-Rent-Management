@@ -15,13 +15,13 @@ import androidx.core.view.WindowCompat
 
 private val DarkColorScheme =
   darkColorScheme(
-    primary = Color(0xFF14B8A6),
-    secondary = Color(0xFF38BDF8),
+    primary = Color(0xFF10B981),
+    secondary = Color(0xFF34D399),
     tertiary = Color(0xFFFBBF24),
     background = Color(0xFF0B0F19),
     surface = Color(0xFF131C2E),
     surfaceVariant = Color(0xFF1E293B),
-    onPrimary = Color.White,
+    onPrimary = Color(0xFF064E3B),
     onBackground = Color(0xFFF8FAFC),
     onSurface = Color(0xFFF8FAFC),
     onSurfaceVariant = Color(0xFFCBD5E1),
@@ -30,13 +30,13 @@ private val DarkColorScheme =
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = Color(0xFF8AAAF4), // Soft Cornflower Blue #8AAAF4
-    secondary = Color(0xFF8AAAF4),
+    primary = Color(0xFF059669), // FinTech Emerald #059669
+    secondary = Color(0xFF10B981),
     tertiary = Color(0xFFB45309), // Warm Amber
     background = Color(0xFFCDE3EA), // Soft Ice Blue Background #CDE3EA
     surface = Color(0xFFDADDDE), // User's requested #DADDDE replacing white
     surfaceVariant = Color(0xFFD2D7D9),
-    onPrimary = Color(0xFF0F172A),
+    onPrimary = Color.White,
     onBackground = Color(0xFF1F2937),
     onSurface = Color(0xFF1F2937),
     onSurfaceVariant = Color(0xFF4B5563),

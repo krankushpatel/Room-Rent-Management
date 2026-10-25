@@ -47,34 +47,34 @@ val Slate600 = LightTextMuted
 val Slate100 = Color(0xFFDADDDE) // Soft slate container matching #DADDDE
 val Slate50 = Color(0xFFD2D7D9)
 
-// Brand Identity Colors (Soft Cornflower Blue #8AAAF4)
-val BrandPrimary = Color(0xFF8AAAF4)
-val BrandAccent = Color(0xFF8AAAF4)
-val BrandLightBg = Color(0xFFE8EEFC)
+// Brand Identity Colors (Modern FinTech Emerald)
+val BrandPrimary = Color(0xFF059669)
+val BrandAccent = Color(0xFF10B981)
+val BrandLightBg = Color(0xFFECFDF5)
 
 // Financial Status Colors (Traffic Light System)
-// 1. Paid / No Dues: Soft Mint Green background (#DCFCE7) + Deep Green text (#166534)
-val RentPaidGreen = Color(0xFF166534)
-val RentPaidGreenBg = Color(0xFFDCFCE7)
-val RentPaidGreenBorder = Color(0xFF86EFAC)
+// 1. Paid / No Dues: Soft Emerald Mint (#ECFDF5) + Deep Forest Green text (#047857)
+val RentPaidGreen = Color(0xFF047857)
+val RentPaidGreenBg = Color(0xFFECFDF5)
+val RentPaidGreenBorder = Color(0xFFA7F3D0)
 
-// 2. Pending / Bakaya: Soft Rose background (#FEE2E2) + Deep Red text (#991B1B)
-val RentDueRed = Color(0xFF991B1B)
-val RentDueRedBg = Color(0xFFFEE2E2)
-val RentDueRedBorder = Color(0xFFFCA5A5)
+// 2. Pending / Bakaya: Soft Rose background (#FFF1F2) + Deep Rose text (#BE123C)
+val RentDueRed = Color(0xFFBE123C)
+val RentDueRedBg = Color(0xFFFFF1F2)
+val RentDueRedBorder = Color(0xFFFECDD3)
 
 // 3. Electricity / Power: Warm Amber background (#FEF3C7) + Gold-Orange text (#B45309)
 val PowerAmber = Color(0xFFB45309)
 val PowerAmberBg = Color(0xFFFEF3C7)
 val PowerAmberBorder = Color(0xFFFDE68A)
 
-// 4. Advance Payment: Royal Purple/Indigo background (#EEF2FF) + Purple text (#4338CA)
-val AdvancePurple = Color(0xFF4338CA)
-val AdvancePurpleBg = Color(0xFFEEF2FF)
-val AdvancePurpleBorder = Color(0xFFC7D2FE)
+// 4. Advance Payment: Soft Blue background (#E0F2FE) + Deep Cyan/Blue text (#0284C7)
+val AdvancePurple = Color(0xFF0284C7)
+val AdvancePurpleBg = Color(0xFFE0F2FE)
+val AdvancePurpleBorder = Color(0xFFBAE6FD)
 
-val AccentBlue = BrandAccent
-val AccentBlueBg = BrandLightBg
+val AccentBlue = Color(0xFF0284C7)
+val AccentBlueBg = Color(0xFFE0F2FE)
 val GoldAccent = PowerAmber
 
 // Extended dynamic app colors
@@ -115,7 +115,10 @@ data class AppThemeColors(
     val navBarIndicator: Color,
     val navBarUnselected: Color,
     val dialogBg: Color,
-    val dialogInputBg: Color
+    val dialogInputBg: Color,
+    val fintechEmerald: Color = Color(0xFF059669),
+    val fintechEmeraldDark: Color = Color(0xFF047857),
+    val cardGradient: List<Color> = listOf(Color(0xFFE6F3F7), Color(0xFFDADDDE))
 )
 
 val LightAppThemeColors = AppThemeColors(
@@ -132,35 +135,38 @@ val LightAppThemeColors = AppThemeColors(
     headerGradient = listOf(Color(0xFFCDE3EA), Color(0xFFD4E2E8), Color(0xFFCDE3EA)),
     headerText = Color(0xFF1F2937),
     headerSubtext = Color(0xFF4B5563),
-    rentDueBg = Color(0xFFFEE2E2),
-    rentDueBorder = Color(0xFFFCA5A5),
-    rentDueText = Color(0xFF991B1B),
-    rentPaidBg = Color(0xFFDCFCE7),
-    rentPaidBorder = Color(0xFF86EFAC),
-    rentPaidText = Color(0xFF166534),
+    rentDueBg = RentDueRedBg,
+    rentDueBorder = RentDueRedBorder,
+    rentDueText = RentDueRed,
+    rentPaidBg = RentPaidGreenBg,
+    rentPaidBorder = RentPaidGreenBorder,
+    rentPaidText = RentPaidGreen,
     powerAmberBg = Color(0xFFFEF3C7),
     powerAmberBorder = Color(0xFFFDE68A),
     powerAmberText = Color(0xFFB45309),
-    advancePurpleBg = Color(0xFFEEF2FF),
-    advancePurpleBorder = Color(0xFFC7D2FE),
-    advancePurpleText = Color(0xFF4338CA),
-    brandPrimary = Color(0xFF8AAAF4), // Soft Cornflower Blue #8AAAF4
-    brandAccent = Color(0xFF8AAAF4),
-    accentTeal = Color(0xFF0D9488),
-    accentBlue = Color(0xFF8AAAF4),
+    advancePurpleBg = Color(0xFFE0F2FE),
+    advancePurpleBorder = Color(0xFFBAE6FD),
+    advancePurpleText = Color(0xFF0284C7),
+    brandPrimary = Color(0xFF059669), // FinTech Emerald #059669
+    brandAccent = Color(0xFF10B981), // FinTech Emerald Highlight
+    accentTeal = Color(0xFF059669),
+    accentBlue = Color(0xFF0284C7),
     accentGold = Color(0xFFB45309),
     navBarBg = Color(0xFFDADDDE), // Matching footer background #DADDDE
-    navBarSelectedIcon = Color(0xFF1F2937), // Matching footer icon
-    navBarSelectedText = Color(0xFF1F2937), // Matching footer text
-    navBarIndicator = Color(0xFF8AAAF4), // Soft Blue indicator pill #8AAAF4
+    navBarSelectedIcon = Color(0xFF047857), // FinTech Emerald Active Icon
+    navBarSelectedText = Color(0xFF047857), // FinTech Emerald Active Text
+    navBarIndicator = Color(0xFFA7F3D0), // Soft Emerald Mint indicator pill
     navBarUnselected = Color(0xFF6B7280),
     dialogBg = Color(0xFFDADDDE), // Matching dialog surface #DADDDE
-    dialogInputBg = Color(0xFFE8ECEE)
+    dialogInputBg = Color(0xFFE8ECEE),
+    fintechEmerald = Color(0xFF059669),
+    fintechEmeraldDark = Color(0xFF047857),
+    cardGradient = listOf(Color(0xFFE6F3F7), Color(0xFFDADDDE))
 )
 
 val DarkAppThemeColors = AppThemeColors(
     isDark = true,
-    background = Color(0xFFCDE3EA),
+    background = Color(0xFF0B0F19),
     surface = Color(0xFF131C2E),
     surfaceVariant = Color(0xFF1E293B),
     surfaceCard = Color(0xFF182234),
@@ -181,21 +187,24 @@ val DarkAppThemeColors = AppThemeColors(
     powerAmberBg = Color(0xFF451A03),
     powerAmberBorder = Color(0xFF78350F),
     powerAmberText = Color(0xFFFDE68A),
-    advancePurpleBg = Color(0xFF1E1B4B),
-    advancePurpleBorder = Color(0xFF4338CA),
-    advancePurpleText = Color(0xFFC7D2FE),
-    brandPrimary = Color(0xFF3B82F6),
-    brandAccent = Color(0xFF60A5FA),
+    advancePurpleBg = Color(0xFF082F49),
+    advancePurpleBorder = Color(0xFF0284C7),
+    advancePurpleText = Color(0xFF38BDF8),
+    brandPrimary = Color(0xFF10B981),
+    brandAccent = Color(0xFF34D399),
     accentTeal = Color(0xFF14B8A6),
     accentBlue = Color(0xFF38BDF8),
     accentGold = Color(0xFFFBBF24),
     navBarBg = Color(0xFF131C2E),
-    navBarSelectedIcon = Color(0xFF38BDF8),
-    navBarSelectedText = Color(0xFF38BDF8),
-    navBarIndicator = Color(0xFF334155),
+    navBarSelectedIcon = Color(0xFF34D399),
+    navBarSelectedText = Color(0xFF34D399),
+    navBarIndicator = Color(0xFF064E3B),
     navBarUnselected = Color(0xFF94A3B8),
     dialogBg = Color(0xFF131C2E),
-    dialogInputBg = Color(0xFF1E293B)
+    dialogInputBg = Color(0xFF1E293B),
+    fintechEmerald = Color(0xFF10B981),
+    fintechEmeraldDark = Color(0xFF059669),
+    cardGradient = listOf(Color(0xFF1E293B), Color(0xFF0F172A))
 )
 
 val LocalAppThemeColors = staticCompositionLocalOf { LightAppThemeColors }

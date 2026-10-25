@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.auth.AuthManager
 import com.example.data.dao.RentDao
 import com.example.data.model.BillEntity
 import com.example.data.model.ExpenseEntity
@@ -81,14 +82,6 @@ class FirestoreSyncRepository(
         scope.launch {
             _isSyncing.value = true
             try {
-                // Clear any stale local data before loading this user's cloud records
-                rentDao.deleteAllPastRenters()
-                rentDao.deleteAllPayments()
-                rentDao.deleteAllBills()
-                rentDao.deleteAllRenters()
-                rentDao.deleteAllRooms()
-                rentDao.deleteAllExpenses()
-
                 // Step 1: Explicitly pull this specific user's cloud data to populate local database
                 pullAllDataFromCloud(userId, onProfileSync)
 
@@ -228,14 +221,63 @@ class FirestoreSyncRepository(
         onProfileSync: ((String, String) -> Unit)? = null
     ): Result<Int> {
         val firestoreDb = db ?: return Result.failure(Exception("Firestore not initialized"))
-        val userDocRef = firestoreDb.collection("users").document(userId)
+        var targetUserDocRef = firestoreDb.collection("users").document(userId)
         var totalRestored = 0
 
         return try {
             _isSyncing.value = true
 
             // Fetch profile
-            val profileDoc = userDocRef.get().await()
+            var profileDoc = targetUserDocRef.get().await()
+
+            // Fetch Rooms & Renters
+            var roomsSnapshot = targetUserDocRef.collection("rooms").get().await()
+            var rentersSnapshot = targetUserDocRef.collection("renters").get().await()
+
+            // Fallback: If current userId has no records, check if another document in 'users' collection has records
+            if (roomsSnapshot.isEmpty && rentersSnapshot.isEmpty) {
+                val currentEmail = AuthManager.getInstance().currentUserState.value?.email ?: ""
+                try {
+                    val allUsers = firestoreDb.collection("users").get().await()
+                    var bestCandidate: com.google.firebase.firestore.DocumentSnapshot? = null
+
+                    // 1. Try to find doc with matching email
+                    if (currentEmail.isNotBlank()) {
+                        bestCandidate = allUsers.documents.firstOrNull { doc ->
+                            doc.id != userId && doc.getString("email").equals(currentEmail, ignoreCase = true)
+                        }
+                    }
+
+                    // 2. If not found by email, find any user doc that has renters or rooms
+                    if (bestCandidate == null) {
+                        for (doc in allUsers.documents) {
+                            if (doc.id != userId) {
+                                val countCheck = doc.reference.collection("renters").limit(1).get().await()
+                                if (!countCheck.isEmpty) {
+                                    bestCandidate = doc
+                                    break
+                                }
+                                val roomCheck = doc.reference.collection("rooms").limit(1).get().await()
+                                if (!roomCheck.isEmpty) {
+                                    bestCandidate = doc
+                                    break
+                                }
+                            }
+                        }
+                    }
+
+                    if (bestCandidate != null) {
+                        Log.i("FirestoreSync", "Found previous data in user doc: ${bestCandidate.id}, restoring for user: $userId")
+                        targetUserDocRef = bestCandidate.reference
+                        profileDoc = bestCandidate
+                        roomsSnapshot = targetUserDocRef.collection("rooms").get().await()
+                        rentersSnapshot = targetUserDocRef.collection("renters").get().await()
+                    }
+                } catch (e: Exception) {
+                    Log.w("FirestoreSync", "Fallback search across users failed: ${e.message}")
+                }
+            }
+
             if (profileDoc.exists()) {
                 val cloudOwnerName = profileDoc.getString("ownerName")
                 val cloudOwnerPhoto = profileDoc.getString("ownerPhoto") ?: profileDoc.getString("ownerPhotoUrl")
@@ -245,7 +287,6 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Rooms
-            val roomsSnapshot = userDocRef.collection("rooms").get().await()
             for (doc in roomsSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val room = parseRoomFromDoc(doc, validId)
@@ -254,7 +295,6 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Renters
-            val rentersSnapshot = userDocRef.collection("renters").get().await()
             for (doc in rentersSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val renter = parseRenterFromDoc(doc, validId)
@@ -263,7 +303,7 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Bills
-            val billsSnapshot = userDocRef.collection("bills").get().await()
+            val billsSnapshot = targetUserDocRef.collection("bills").get().await()
             for (doc in billsSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val bill = parseBillFromDoc(doc, validId)
@@ -272,7 +312,7 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Payments
-            val paymentsSnapshot = userDocRef.collection("payments").get().await()
+            val paymentsSnapshot = targetUserDocRef.collection("payments").get().await()
             for (doc in paymentsSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val payment = parsePaymentFromDoc(doc, validId)
@@ -281,7 +321,7 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Expenses
-            val expensesSnapshot = userDocRef.collection("expenses").get().await()
+            val expensesSnapshot = targetUserDocRef.collection("expenses").get().await()
             for (doc in expensesSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val expense = parseExpenseFromDoc(doc, validId)
@@ -290,12 +330,23 @@ class FirestoreSyncRepository(
             }
 
             // Fetch Past Renters
-            val pastSnapshot = userDocRef.collection("past_renters").get().await()
+            val pastSnapshot = targetUserDocRef.collection("past_renters").get().await()
             for (doc in pastSnapshot.documents) {
                 val validId = extractValidId(doc)
                 val pastRenter = parsePastRenterFromDoc(doc, validId)
                 rentDao.insertPastRenter(pastRenter)
                 totalRestored++
+            }
+
+            // If data was recovered from an alternate user doc, forward-mirror it to the current user's doc
+            if (targetUserDocRef.id != userId && totalRestored > 0) {
+                val localOwnerName = profileDoc.getString("ownerName") ?: ""
+                val localOwnerPhoto = profileDoc.getString("ownerPhoto") ?: profileDoc.getString("ownerPhotoUrl") ?: ""
+                scope.launch {
+                    try {
+                        syncAllLocalToCloud(targetUserId = userId, localOwnerName = localOwnerName, localOwnerPhotoUrl = localOwnerPhoto)
+                    } catch (_: Exception) {}
+                }
             }
 
             // Automatic 2-way Reconciliation: Ensure securityPaid reflects all advance payment logs

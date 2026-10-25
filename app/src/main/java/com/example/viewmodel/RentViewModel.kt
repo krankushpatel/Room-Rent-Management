@@ -151,8 +151,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 val prevUid = appPreferences.lastActiveUserId
 
                 if (user != null && !user.isGuest) {
-                    if (currentUid != null && currentUid != prevUid) {
-                        repository.clearAllData()
+                    if (currentUid != null) {
                         appPreferences.lastActiveUserId = currentUid
                     }
                     firestoreSync.startSync(

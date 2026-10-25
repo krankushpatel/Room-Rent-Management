@@ -148,14 +148,14 @@ fun BillsScreen(
                         Button(
                             onClick = onAddBillClick,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF8AAAF4),
-                                contentColor = Color(0xFF0F172A)
+                                containerColor = Color(0xFF059669),
+                                contentColor = Color.White
                             ),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color(0xFF0F172A), modifier = Modifier.size(16.dp))
+                            Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isHindi) "+ नया बिल" else "New Bill", color = Color(0xFF0F172A), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(if (isHindi) "+ नया बिल" else "New Bill", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
@@ -475,8 +475,8 @@ fun BillsScreen(
                             onClick = { selectedFilter = "ALL" },
                             label = { Text(if (isHindi) "सभी (${monthBills.size})" else "All (${monthBills.size})") },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF8AAAF4),
-                                selectedLabelColor = Color(0xFF0F172A),
+                                selectedContainerColor = Color(0xFF059669),
+                                selectedLabelColor = Color.White,
                                 containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
                                 labelColor = colors.textPrimary
                             )
@@ -631,7 +631,7 @@ fun BillsScreen(
                     items(displayedBills, key = { it.id }) { bill ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)

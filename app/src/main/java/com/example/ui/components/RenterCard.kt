@@ -92,83 +92,97 @@ fun RenterCard(
             .fillMaxWidth()
             .clickable { onCardClick(renter) }
             .testTag("renter_card_${renter.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
         border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        colors = if (colors.isDark) {
+                            listOf(Color(0xFF182234), Color(0xFF131C2E))
+                        } else {
+                            listOf(Color(0xFFE4F0F4), Color(0xFFDADDDE))
+                        }
+                    )
+                )
         ) {
-            // Left: Avatar Circle + Name & Room Number
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Avatar Box (matching image style)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                renter.roomNumber.contains("103") -> if (colors.isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
-                                else -> if (colors.isDark) Color(0xFF334155) else Color(0xFF64748B)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
+                // Left: Avatar Circle + Name & Room Number
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    if (renter.roomNumber.contains("103")) {
-                        Text(
-                            text = "👦🏻",
-                            fontSize = 24.sp
-                        )
-                    } else {
+                    // Avatar Box with FinTech gradient (Rose for Due, Blue for Advance, Emerald for Settled)
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                    colors = when {
+                                        isDue -> listOf(Color(0xFFF43F5E), Color(0xFFBE123C))
+                                        advanceCredit > 0 -> listOf(Color(0xFF38BDF8), Color(0xFF0284C7))
+                                        else -> listOf(Color(0xFF10B981), Color(0xFF047857))
+                                    }
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             text = firstChar,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
+                            fontSize = 19.sp
                         )
                     }
-                }
 
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = renter.fullName,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = renter.roomNumber.uppercase(),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textMuted,
-                            maxLines = 1
+                            text = renter.fullName,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "• ${renter.tenantCategory}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accentTeal,
-                            maxLines = 1
-                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1)
+                            ) {
+                                Text(
+                                    text = renter.roomNumber.uppercase(),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                )
+                            }
+                            Text(
+                                text = "• ${renter.tenantCategory}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accentTeal,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-            }
 
             // Right: Payment Status & Bill Period Subtext
             Column(
@@ -231,5 +245,6 @@ fun RenterCard(
             }
         }
     }
+}
 }
 

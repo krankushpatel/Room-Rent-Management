@@ -218,7 +218,7 @@ fun RentersDirectoryScreen(
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -264,12 +264,16 @@ fun RentersDirectoryScreen(
                                         )
 
                                         Surface(
-                                            shape = RoundedCornerShape(4.dp),
+                                            shape = RoundedCornerShape(12.dp),
                                             color = if (isOccupied) {
                                                 if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE)
                                             } else {
                                                 if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else RentPaidGreenBg
                                             },
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                if (isOccupied) colors.border else RentPaidGreenBorder
+                                            ),
                                             modifier = Modifier.padding(top = 6.dp)
                                         ) {
                                             Text(
@@ -277,7 +281,7 @@ fun RentersDirectoryScreen(
                                                 color = if (isOccupied) (if (colors.isDark) Color(0xFFCBD5E1) else Color(0xFF1F2937)) else RentPaidGreen,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
                                     }
@@ -285,7 +289,7 @@ fun RentersDirectoryScreen(
                                     if (!isOccupied) {
                                         Button(
                                             onClick = { onAddRenterClick(room.roomNumber) },
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
                                         ) {
                                             Icon(

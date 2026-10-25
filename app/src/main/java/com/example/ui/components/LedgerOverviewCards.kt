@@ -182,20 +182,23 @@ fun LedgerOverviewCards(
             }
         }
 
-        // QUICK ACTION BUTTONS ROW (₹ रेंट जमा करें  |  + नया बिल जोड़ें)
+        // QUICK ACTION BUTTONS ROW (₹ Collect Rent  |  + Add Bill)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Collect Rent (₹ रेंट जमा करें) - Forest Green Pill Button
+            // Collect Rent - Modern FinTech Emerald Pill Button
             Button(
                 onClick = onCollectPaymentClick,
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .testTag("collect_payment_button"),
-                shape = RoundedCornerShape(23.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF166534)),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF059669),
+                    contentColor = Color.White
+                ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
@@ -206,19 +209,19 @@ fun LedgerOverviewCards(
                     // Circle icon with ₹ symbol
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.25f)),
+                            .background(Color.White.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "₹",
                             color = Color.White,
                             fontWeight = FontWeight.Black,
-                            fontSize = 12.sp
+                            fontSize = 13.sp
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Collect Rent",
                         color = Color.White,
@@ -228,17 +231,17 @@ fun LedgerOverviewCards(
                 }
             }
 
-            // Add Bill (+ Add New Bill) - Royal Navy Blue Pill Button
+            // Add Bill - Sleek Slate/Navy Pill Button
             Button(
                 onClick = onAddBillClick,
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(48.dp)
                     .testTag("add_new_bill_button"),
-                shape = RoundedCornerShape(23.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF8AAAF4),
-                    contentColor = Color(0xFF0F172A)
+                    containerColor = if (colors.isDark) Color(0xFF1E293B) else Color(0xFF0F172A),
+                    contentColor = Color.White
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
@@ -252,22 +255,22 @@ fun LedgerOverviewCards(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A).copy(alpha = 0.15f)),
+                            .background(Color.White.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = null,
-                            tint = Color(0xFF0F172A),
+                            tint = Color.White,
                             modifier = Modifier.size(16.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Add New Bill",
-                        color = Color(0xFF0F172A),
+                        text = "Add Bill",
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
                     )
                 }
             }

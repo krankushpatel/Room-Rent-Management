@@ -579,7 +579,10 @@ fun ReportsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Surface(
                                                 shape = CircleShape,
                                                 color = if (colors.isDark) Color(0xFF854D0E).copy(alpha = 0.4f) else Color(0xFFFEF9C3),
@@ -590,13 +593,22 @@ fun ReportsScreen(
                                                 }
                                             }
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Column {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                // 1st Line: Room Number
                                                 Text(
-                                                    text = "${bill.renterName} (Room ${bill.roomNumber})",
+                                                    text = if (isHindi) "कमरा ${bill.roomNumber}" else "Room ${bill.roomNumber}",
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 14.sp,
                                                     color = colors.textPrimary
                                                 )
+                                                // 2nd Line: Renter Name
+                                                Text(
+                                                    text = bill.renterName,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.textPrimary.copy(alpha = 0.85f)
+                                                )
+                                                // 3rd Line: Meter Reading & Units
                                                 Text(
                                                     text = "Meter: ${"%.0f".format(bill.previousElectricityMeter)} → ${"%.0f".format(bill.currentElectricityMeter)} (${"%.1f".format(bill.electricityUnits)} units)",
                                                     fontSize = 11.sp,
@@ -604,6 +616,8 @@ fun ReportsScreen(
                                                 )
                                             }
                                         }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
 
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(
@@ -988,37 +1002,53 @@ private fun ElectricityReconciliationCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = if (isSurplus) {
-                                if (isHindi) "⚡ बिजली में बचत / मुनाफा (Surplus)" else "⚡ Electricity Surplus (Bachat)"
+                                if (isHindi) "⚡ बिजली में बचत (Surplus)" else "⚡ Electricity Surplus"
                             } else {
-                                if (isHindi) "⚠️ बिजली में घाटा (Deficit / जे़ब से लगा)" else "⚠️ Electricity Deficit (Loss)"
+                                if (isHindi) "⚠️ बिजली में घाटा (Deficit / Loss)" else "⚠️ Electricity Deficit (Loss)"
                             },
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             color = if (isSurplus) Color(0xFF15803D) else Color(0xFFB91C1C)
                         )
-                        Text(
-                            text = if (isSurplus) {
-                                if (isHindi) "किरायेदारों से आया पैसा सरकारी बिल से अधिक रहा।" else "Collections exceeded main meter bill amount."
-                            } else {
-                                if (isHindi) "सरकारी बिल ज्यादा आया, यूनिट रेट या लीकेज चेक करें।" else "Govt bill was higher. Review unit rate or power loss."
-                            },
-                            fontSize = 11.sp,
-                            color = colors.textMuted
-                        )
+                        if (isSurplus) {
+                            Text(
+                                text = if (isHindi) "किरायेदारों से वसूली सरकारी बिल से अधिक रही।" else "Collections exceeded main meter bill.",
+                                fontSize = 11.sp,
+                                color = colors.textMuted
+                            )
+                        } else {
+                            Text(
+                                text = if (isHindi) "सरकारी बिल ज्यादा आया," else "Govt bill was higher,",
+                                fontSize = 11.sp,
+                                color = colors.textMuted
+                            )
+                            Text(
+                                text = if (isHindi) "यूनिट रेट या लीकेज चेक करें।" else "review unit rate or line loss.",
+                                fontSize = 11.sp,
+                                color = colors.textMuted
+                            )
+                        }
                     }
+
+                    Spacer(modifier = Modifier.width(12.dp))
 
                     Text(
                         text = "${if (isSurplus) "+" else "-"}₹${"%,.0f".format(Math.abs(margin))}",
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp,
-                        color = if (isSurplus) Color(0xFF15803D) else Color(0xFFB91C1C)
+                        color = if (isSurplus) Color(0xFF15803D) else Color(0xFFB91C1C),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
