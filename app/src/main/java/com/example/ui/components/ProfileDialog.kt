@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,13 +49,15 @@ private val AVATAR_OPTIONS = listOf(
 fun ProfileDialog(
     currentName: String,
     currentPhotoUrl: String,
+    currentUpiId: String = "",
     selectedLanguage: String,
     onDismiss: () -> Unit,
-    onSaveProfile: (String, String) -> Unit
+    onSaveProfile: (String, String, String) -> Unit
 ) {
     val context = LocalContext.current
     val colors = AppTheme.colors
     var name by remember { mutableStateOf(currentName) }
+    var upiId by remember { mutableStateOf(currentUpiId) }
     var selectedAvatarKey by remember { mutableStateOf(if (currentPhotoUrl.isBlank()) "avatar_1" else currentPhotoUrl) }
 
     AlertDialog(
@@ -222,6 +225,48 @@ fun ProfileDialog(
                     singleLine = true
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Landlord UPI ID for Instant Rent Collection Links
+                OutlinedTextField(
+                    value = upiId,
+                    onValueChange = { upiId = it },
+                    label = {
+                        Text(
+                            if (selectedLanguage == "HI") "UPI ID (किराया कलेक्शन हेतु)" else "UPI ID (for Tenant Payment Link)",
+                            color = colors.textMuted
+                        )
+                    },
+                    placeholder = {
+                        Text("e.g. yourname@okhdfcbank / 9876543210@paytm", color = colors.textMuted.copy(alpha = 0.5f), fontSize = 12.sp)
+                    },
+                    textStyle = TextStyle(
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.accentTeal,
+                        unfocusedBorderColor = colors.border,
+                        focusedContainerColor = colors.surfaceCard,
+                        unfocusedContainerColor = colors.surfaceCard
+                    ),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.QrCode,
+                            contentDescription = null,
+                            tint = colors.accentTeal
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("landlord_upi_id_input"),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true
+                )
+
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // Buttons: Cancel & Save
@@ -247,7 +292,7 @@ fun ProfileDialog(
                     Button(
                         onClick = {
                             if (name.isNotBlank()) {
-                                onSaveProfile(name.trim(), selectedAvatarKey)
+                                onSaveProfile(name.trim(), selectedAvatarKey, upiId.trim())
                                 Toast.makeText(
                                     context,
                                     if (selectedLanguage == "HI") "प्रोफाइल सेव हो गई!" else "Profile saved successfully!",

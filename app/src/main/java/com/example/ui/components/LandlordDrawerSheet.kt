@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
@@ -60,6 +62,9 @@ fun LandlordDrawerSheet(
     isGuest: Boolean = false,
     isSyncing: Boolean = false,
     lastSyncStatus: String = "",
+    isGoogleDriveEnabled: Boolean = true,
+    hasDrivePermission: Boolean = false,
+    onToggleGoogleDrive: (Boolean) -> Unit = {},
     selectedLanguage: String,
     currentThemeMode: String = "SYSTEM",
     onThemeModeSelect: (String) -> Unit = {},
@@ -203,6 +208,106 @@ fun LandlordDrawerSheet(
                             .fillMaxWidth()
                             .testTag("drawer_option_profile")
                     )
+
+                    // Option: Google Drive Backup & Photo Storage (Drive)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isGoogleDriveEnabled) Color(0xFF3B82F6).copy(alpha = 0.5f) else colors.border
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("drawer_option_google_drive")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF3B82F6).copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AddToDrive,
+                                            contentDescription = "Google Drive",
+                                            tint = Color(0xFF3B82F6),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    Column {
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "गूगल ड्राइव (Drive)" else "Google Drive",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "लिंक टू गूगल ड्राइव (Link to Drive)" else "Link to Google Drive",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isGoogleDriveEnabled) Color(0xFF3B82F6) else colors.textMuted
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = isGoogleDriveEnabled,
+                                    onCheckedChange = { checked ->
+                                        onToggleGoogleDrive(checked)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = Color(0xFF3B82F6)
+                                    ),
+                                    modifier = Modifier.testTag("drawer_drive_toggle_switch")
+                                )
+                            }
+
+                            if (isGoogleDriveEnabled) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFE0F2FE),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0284C7),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "फ़ोल्डर: SmartRentManager (100% सुरक्षित)" else "Folder: SmartRentManager (User-Owned)",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (colors.isDark) Color(0xFF93C5FD) else Color(0xFF0369A1)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Option 2: Settings (सेटिंग्स)
                     NavigationDrawerItem(

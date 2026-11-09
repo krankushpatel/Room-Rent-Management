@@ -9,8 +9,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -33,6 +36,9 @@ import com.example.ui.theme.RentPaidGreen
 fun SettingsDialog(
     selectedLanguage: String,
     onLanguageSelect: (String) -> Unit,
+    isGoogleDriveEnabled: Boolean = true,
+    onToggleGoogleDrive: (Boolean) -> Unit = {},
+    onBackupToDrive: () -> Unit = {},
     onResetWelcome: () -> Unit,
     onExportData: () -> Unit = {},
     onClearAllData: () -> Unit = {},
@@ -219,6 +225,132 @@ fun SettingsDialog(
                                 fontSize = 14.sp,
                                 color = if (isHi) (if (colors.isDark) Color(0xFF34D399) else RentPaidGreen) else colors.textPrimary
                             )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Section: Google Drive Storage & Backup Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF0FDF4),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isGoogleDriveEnabled) Color(0xFF22C55E).copy(alpha = 0.5f) else colors.border
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_google_drive_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF3B82F6).copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddToDrive,
+                                        contentDescription = "Google Drive",
+                                        tint = Color(0xFF3B82F6),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                Column {
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "गूगल ड्राइव बैकअप (Drive)" else "Google Drive Private Backup",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "लिंक टू गूगल ड्राइव (Link to Google Drive)" else "Link to Google Drive (Personal 15 GB)",
+                                        fontSize = 11.sp,
+                                        color = if (isGoogleDriveEnabled) Color(0xFF16A34A) else colors.textMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isGoogleDriveEnabled,
+                                onCheckedChange = { checked ->
+                                    onToggleGoogleDrive(checked)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF22C55E)
+                                ),
+                                modifier = Modifier.testTag("settings_drive_toggle_switch")
+                            )
+                        }
+
+                        if (isGoogleDriveEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFDCFCE7),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = Color(0xFF15803D),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "फ़ोल्डर: SmartRentManager (आधार, मीटर फोटो व डेटा)" else "Folder: SmartRentManager (Aadhar & meter photos)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF166534)
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = onBackupToDrive,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .testTag("settings_backup_to_drive_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF059669),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (selectedLanguage == "HI") "ड्राइव पर तुरंत बैकअप लें (Backup Now)" else "Backup Data to Drive Now",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

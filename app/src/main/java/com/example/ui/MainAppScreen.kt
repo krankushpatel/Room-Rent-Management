@@ -39,8 +39,63 @@ fun MainAppScreen(
     val appThemeMode by viewModel.appThemeMode.collectAsStateWithLifecycle()
     val landlordName by viewModel.landlordName.collectAsStateWithLifecycle()
     val landlordPhotoUrl by viewModel.landlordPhotoUrl.collectAsStateWithLifecycle()
+    val landlordUpiId by viewModel.landlordUpiId.collectAsStateWithLifecycle()
+    val isGoogleDriveEnabled by viewModel.isGoogleDriveSyncEnabled.collectAsStateWithLifecycle()
+    val hasDrivePermission by viewModel.hasDrivePermission.collectAsStateWithLifecycle()
 
     val colors = AppTheme.colors
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    val activity = context as? android.app.Activity
+
+    val driveAuthLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val intentData = result.data
+            scope.launch {
+                val ok = viewModel.googleDriveRepo.handleAuthorizationResult(intentData)
+                if (ok) {
+                    android.widget.Toast.makeText(context, "Google Drive Linked & Folder Ready!", android.widget.Toast.LENGTH_LONG).show()
+                    viewModel.syncPendingMeterPhotosToDrive()
+                } else {
+                    android.widget.Toast.makeText(context, "Drive linked! Syncing...", android.widget.Toast.LENGTH_SHORT).show()
+                    viewModel.syncPendingMeterPhotosToDrive()
+                }
+            }
+        }
+    }
+
+    val launchDriveConsent: () -> Unit = {
+        if (activity != null) {
+            scope.launch {
+                viewModel.googleDriveRepo.requestDriveAuthorization(
+                    activity = activity,
+                    onResolutionRequired = { pendingIntent ->
+                        val request = androidx.activity.result.IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                        driveAuthLauncher.launch(request)
+                    },
+                    onSuccess = {
+                        android.widget.Toast.makeText(context, "Google Drive Linked & Folder Ready!", android.widget.Toast.LENGTH_SHORT).show()
+                        viewModel.syncPendingMeterPhotosToDrive()
+                    },
+                    onError = { err ->
+                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(currentUser) {
+        if (currentUser != null && !currentUser!!.isGuest && activity != null) {
+            val isAuth = viewModel.googleDriveRepo.checkDriveAuthorization(activity)
+            if (isAuth) {
+                viewModel.syncPendingMeterPhotosToDrive()
+            }
+        }
+    }
 
     var selectedTab by remember { mutableStateOf(NavigationTab.DASHBOARD) }
 
@@ -53,10 +108,6 @@ fun MainAppScreen(
     val pastTenants by viewModel.allPastRenters.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncStatus by viewModel.lastSyncStatus.collectAsStateWithLifecycle()
-
-    // Navigation Drawer State
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
 
     // Dialog State Flags
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -102,6 +153,14 @@ fun MainAppScreen(
                     isGuest = currentUser?.isGuest ?: false,
                     isSyncing = isSyncing,
                     lastSyncStatus = lastSyncStatus,
+                    isGoogleDriveEnabled = isGoogleDriveEnabled,
+                    hasDrivePermission = hasDrivePermission,
+                    onToggleGoogleDrive = { enabled ->
+                        viewModel.setGoogleDriveSyncEnabled(enabled)
+                        if (enabled && !hasDrivePermission) {
+                            launchDriveConsent()
+                        }
+                    },
                     selectedLanguage = selectedLanguage,
                     currentThemeMode = appThemeMode,
                     onThemeModeSelect = { viewModel.setAppThemeMode(it) },
@@ -242,6 +301,7 @@ fun MainAppScreen(
                             bills = bills,
                             landlordName = landlordName,
                             landlordPhotoUrl = landlordPhotoUrl,
+                            landlordUpiId = landlordUpiId,
                             selectedLanguage = selectedLanguage,
                             onCollectPaymentClick = {
                                 selectedCollectRenter = null
@@ -265,7 +325,9 @@ fun MainAppScreen(
                             notificationCount = notificationCount,
                             onNotificationClick = {
                                 showNotificationsDialog = true
-                            }
+                            },
+                            hasDrivePermission = hasDrivePermission,
+                            onLinkGoogleDrive = launchDriveConsent
                         )
 
                         NavigationTab.RENTERS -> RentersDirectoryScreen(
@@ -319,6 +381,8 @@ fun MainAppScreen(
                             recentPayments = payments,
                             bills = bills,
                             expenses = expenses,
+                            renters = renters,
+                            rooms = rooms,
                             selectedLanguage = selectedLanguage,
                             onExportClick = { showExportDataDialog = true },
                             onAddExpenseClick = { showAddExpenseDialog = true }
@@ -335,10 +399,12 @@ fun MainAppScreen(
         ProfileDialog(
             currentName = landlordName,
             currentPhotoUrl = landlordPhotoUrl,
+            currentUpiId = landlordUpiId,
             selectedLanguage = selectedLanguage,
             onDismiss = { showProfileDialog = false },
-            onSaveProfile = { newName, newPhotoUrl ->
+            onSaveProfile = { newName, newPhotoUrl, newUpiId ->
                 viewModel.updateLandlordProfile(newName, newPhotoUrl)
+                viewModel.updateLandlordUpiId(newUpiId)
                 showProfileDialog = false
             }
         )
@@ -348,6 +414,18 @@ fun MainAppScreen(
         SettingsDialog(
             selectedLanguage = selectedLanguage,
             onLanguageSelect = { viewModel.setLanguage(it) },
+            isGoogleDriveEnabled = isGoogleDriveEnabled,
+            onToggleGoogleDrive = { enabled ->
+                viewModel.setGoogleDriveSyncEnabled(enabled)
+                if (enabled && !hasDrivePermission) {
+                    launchDriveConsent()
+                }
+            },
+            onBackupToDrive = {
+                viewModel.backupAllDataToGoogleDrive(activity) { success, msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
             onResetWelcome = {
                 viewModel.resetWelcomeForTesting()
                 showSettingsDialog = false
@@ -437,6 +515,8 @@ fun MainAppScreen(
             bills = bills,
             preSelectedRenter = preSelectedRenterForBill,
             selectedLanguage = selectedLanguage,
+            hasDrivePermission = hasDrivePermission,
+            onLinkGoogleDrive = launchDriveConsent,
             onDismiss = {
                 showAddBillDialog = false
                 preSelectedRenterForBill = null

@@ -1,16 +1,26 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,20 +28,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
 import com.example.ui.theme.*
+import com.example.util.FileCompressionUtils
 import com.example.util.RentBillingUtils
 import java.text.SimpleDateFormat
 import java.util.*
-
-import androidx.compose.ui.text.TextStyle
 
 @Composable
 private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
@@ -54,6 +67,8 @@ fun AddBillDialog(
     bills: List<BillEntity> = emptyList(),
     preSelectedRenter: RenterEntity? = null,
     selectedLanguage: String = "EN",
+    hasDrivePermission: Boolean = true,
+    onLinkGoogleDrive: () -> Unit = {},
     onDismiss: () -> Unit,
     onSaveBill: (BillEntity) -> Unit
 ) {
@@ -92,6 +107,19 @@ fun AddBillDialog(
     var previousMeterText by remember { mutableStateOf("%.1f".format(latestMeterForSelectedRenter)) }
     var currentMeterText by remember { mutableStateOf("") }
     var unitRateText by remember { mutableStateOf(selectedRenter?.electricityUnitRate?.let { "%.1f".format(it) } ?: "8.0") }
+    var meterPhotoUri by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val meterPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val localPath = FileCompressionUtils.saveImageLocally(context, uri, "bill_meter_${System.currentTimeMillis()}")
+            meterPhotoUri = localPath ?: uri.toString()
+        }
+    }
 
     // Water & Other
     var waterChargeText by remember { mutableStateOf(selectedRenter?.fixedWaterCharge?.let { "%.0f".format(it) } ?: "200") }
@@ -479,6 +507,175 @@ fun AddBillDialog(
                                 }
                             }
                         }
+
+                        // Optional Submeter Photo (Saved directly to user's Google Drive)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (meterPhotoUri != null) Color(0xFFF0FDF4) else Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, if (meterPhotoUri != null) Color(0xFF86EFAC) else Color(0xFFE2E8F0)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bill_meter_photo_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CameraAlt,
+                                            contentDescription = null,
+                                            tint = if (meterPhotoUri != null) Color(0xFF16A34A) else Slate700,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isHindi) "मीटर फोटो (वैकल्पिक / Optional)" else "Meter Photo (Optional Proof)",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+                                    }
+
+                                    if (hasDrivePermission) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AddToDrive,
+                                                contentDescription = null,
+                                                tint = Color(0xFF16A34A),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = if (isHindi) "✓ ड्राइव कनेक्टेड" else "✓ Drive Connected",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF16A34A)
+                                            )
+                                        }
+                                    } else {
+                                        Surface(
+                                            onClick = onLinkGoogleDrive,
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFFEF3C7)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text("⚠️", fontSize = 10.sp)
+                                                Text(
+                                                    text = if (isHindi) "ड्राइव लिंक करें" else "Link Drive",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFB45309)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (meterPhotoUri != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = meterPhotoUri,
+                                                contentDescription = "Meter Photo",
+                                                modifier = Modifier
+                                                    .size(54.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .border(1.dp, Color(0xFF86EFAC), RoundedCornerShape(8.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = if (isHindi) "✓ फोटो संलग्न है" else "✓ Meter Photo Attached",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF16A34A)
+                                                )
+                                                Text(
+                                                    text = if (hasDrivePermission) {
+                                                        if (isHindi) "ड्राइव: SmartRentManager/Meter_Readings" else "Drive: SmartRentManager/Meter_Readings"
+                                                    } else {
+                                                        if (isHindi) "⚠️ फ़ोन में सेव्ड (ड्राइव लिंक करने पर ऑटो-अपलोड)" else "⚠️ Saved on phone (Uploads when Drive linked)"
+                                                    },
+                                                    fontSize = 10.sp,
+                                                    color = if (hasDrivePermission) Slate600 else Color(0xFFD97706)
+                                                )
+                                            }
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            IconButton(
+                                                onClick = { meterPhotoLauncher.launch("image/*") },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CameraAlt,
+                                                    contentDescription = "Change Photo",
+                                                    tint = Slate700,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { meterPhotoUri = null },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Remove Photo",
+                                                    tint = Color(0xFFEF4444),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { meterPhotoLauncher.launch("image/*") },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate800),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(36.dp)
+                                            .testTag("bill_upload_meter_photo_btn"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Image,
+                                            contentDescription = null,
+                                            tint = Slate700,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isHindi) "+ मीटर की फोटो अपलोड करें" else "+ Upload / Capture Meter Photo",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Divider(color = Slate100)
@@ -664,7 +861,8 @@ fun AddBillDialog(
                                     billingPeriod = billPeriodStr,
                                     dueDate = "10 $billMonthYear",
                                     status = if (isFullyCovered) "PAID" else "UNPAID",
-                                    billType = selectedBillType
+                                    billType = selectedBillType,
+                                    meterPhotoUri = meterPhotoUri
                                 )
 
                                 onSaveBill(bill)

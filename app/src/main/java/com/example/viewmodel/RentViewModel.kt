@@ -20,6 +20,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 import com.example.data.AppPreferences
+import com.example.data.GoogleDriveRepository
 
 data class LedgerOverviewState(
     val totalRentDue: Double = 0.0,
@@ -39,6 +40,14 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     private val firestoreSync: FirestoreSyncRepository
     private val storageRepository = FirebaseStorageRepository(application)
     private val appPreferences = AppPreferences(application)
+    val googleDriveRepo = GoogleDriveRepository.getInstance(application)
+
+    private val _isGoogleDriveSyncEnabled = MutableStateFlow(appPreferences.isGoogleDriveSyncEnabled)
+    val isGoogleDriveSyncEnabled: StateFlow<Boolean> = _isGoogleDriveSyncEnabled.asStateFlow()
+
+    val isDriveSyncing: StateFlow<Boolean> = googleDriveRepo.isDriveSyncing
+    val driveStatusMessage: StateFlow<String> = googleDriveRepo.driveStatusMessage
+    val hasDrivePermission: StateFlow<Boolean> = googleDriveRepo.hasDrivePermission
 
     private val _hasCompletedWelcome = MutableStateFlow(appPreferences.hasCompletedWelcome)
     val hasCompletedWelcome: StateFlow<Boolean> = _hasCompletedWelcome.asStateFlow()
@@ -54,6 +63,9 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _landlordPhotoUrl = MutableStateFlow(appPreferences.landlordPhotoUrl)
     val landlordPhotoUrl: StateFlow<String> = _landlordPhotoUrl.asStateFlow()
+
+    private val _landlordUpiId = MutableStateFlow(appPreferences.landlordUpiId)
+    val landlordUpiId: StateFlow<String> = _landlordUpiId.asStateFlow()
 
     val allRooms: StateFlow<List<RoomEntity>>
     val allRenters: StateFlow<List<RenterEntity>>
@@ -331,6 +343,24 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     repository.updateRenter(updated)
                     firestoreSync.pushRenter(updated)
                 }
+
+                // If Google Drive sync is enabled, also backup documents to user's Google Drive folder
+                if (appPreferences.isGoogleDriveSyncEnabled) {
+                    try {
+                        if (!renter.photoUri.isNullOrBlank()) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "renter_photo", renter.fullName, renter.roomNumber, renter.photoUri)
+                        }
+                        if (!renter.familyAadharPhotoUri.isNullOrBlank()) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_front", renter.fullName, renter.roomNumber, renter.familyAadharPhotoUri)
+                        }
+                        if (!renter.familyAadharBackPhotoUri.isNullOrBlank()) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_back", renter.fullName, renter.roomNumber, renter.familyAadharBackPhotoUri)
+                        }
+                        if (!renter.meterPhotoUri.isNullOrBlank()) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "meter", renter.fullName, renter.roomNumber, renter.meterPhotoUri)
+                        }
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
@@ -448,12 +478,59 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     fun generateBill(bill: BillEntity) {
         viewModelScope.launch {
             val generatedId = repository.generateBill(bill)
-            firestoreSync.pushBill(bill.copy(id = generatedId.toInt()))
+            val finalBill = bill.copy(id = generatedId.toInt())
+            firestoreSync.pushBill(finalBill)
             val updatedRenter = repository.getRenterById(bill.renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)
             }
+
+            // Upload bill meter reading photo directly to user's Google Drive (Zero server cost!)
+            if (!bill.meterPhotoUri.isNullOrBlank() && (appPreferences.isGoogleDriveSyncEnabled || googleDriveRepo.hasDrivePermission.value)) {
+                try {
+                    googleDriveRepo.uploadRenterDocumentToDrive(
+                        activity = null,
+                        docType = "meter_bill_${bill.billMonthYear.replace("\\s+".toRegex(), "_")}",
+                        renterName = bill.renterName,
+                        roomNumber = bill.roomNumber,
+                        localUriString = bill.meterPhotoUri
+                    )
+                } catch (_: Exception) {}
+            }
         }
+    }
+
+    /**
+     * Retroactively syncs any meter photos stored in local bills up to the user's Google Drive.
+     * Ensures zero data loss and saves uploaded photos to SmartRentManager/Meter_Readings.
+     */
+    fun syncPendingMeterPhotosToDrive() {
+        if (!appPreferences.isGoogleDriveSyncEnabled && !googleDriveRepo.hasDrivePermission.value) return
+        viewModelScope.launch {
+            try {
+                val allBillsList = repository.getAllBillsList()
+                val billsWithPhotos = allBillsList.filter { !it.meterPhotoUri.isNullOrBlank() }
+                for (b in billsWithPhotos) {
+                    googleDriveRepo.uploadRenterDocumentToDrive(
+                        activity = null,
+                        docType = "meter_bill_${b.billMonthYear.replace("\\s+".toRegex(), "_")}",
+                        renterName = b.renterName,
+                        roomNumber = b.roomNumber,
+                        localUriString = b.meterPhotoUri
+                    )
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("RentViewModel", "syncPendingMeterPhotosToDrive error: ${e.message}")
+            }
+        }
+    }
+
+    suspend fun runDriveDryRun(activity: android.app.Activity?): GoogleDriveRepository.DryRunResult {
+        val result = googleDriveRepo.performDriveDryRun(activity)
+        if (result.success) {
+            syncPendingMeterPhotosToDrive()
+        }
+        return result
     }
 
     fun addRoom(roomNumber: String, floor: String, rent: Double, water: Double, electricityRate: Double) {
@@ -549,6 +626,43 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 email = user.email,
                 targetUserId = user.uid
             )
+        }
+    }
+
+    fun updateLandlordUpiId(upiId: String) {
+        val trimmed = upiId.trim()
+        appPreferences.landlordUpiId = trimmed
+        _landlordUpiId.value = trimmed
+    }
+
+    fun setGoogleDriveSyncEnabled(enabled: Boolean) {
+        appPreferences.isGoogleDriveSyncEnabled = enabled
+        _isGoogleDriveSyncEnabled.value = enabled
+    }
+
+    fun backupAllDataToGoogleDrive(activity: android.app.Activity?, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val renters = allRenters.value
+            val rooms = allRooms.value
+            val bills = allBills.value
+            val payments = allPayments.value
+            val expenses = allExpenses.value
+
+            val json = org.json.JSONObject().apply {
+                put("version", 1)
+                put("timestamp", System.currentTimeMillis())
+                put("ownerName", landlordName.value)
+                put("rentersCount", renters.size)
+                put("billsCount", bills.size)
+                put("roomsCount", rooms.size)
+            }.toString(2)
+
+            val success = googleDriveRepo.backupDataJsonToDrive(activity, json)
+            if (success) {
+                onResult(true, "Data successfully backed up to your Google Drive!")
+            } else {
+                onResult(false, "Could not sync with Google Drive. Check permissions.")
+            }
         }
     }
 

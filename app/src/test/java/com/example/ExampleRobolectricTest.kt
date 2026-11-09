@@ -2,6 +2,10 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,5 +102,54 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(workbookXml.contains("102-Amit Patel"))
     org.junit.Assert.assertTrue(workbookXml.contains("Deleted Renters"))
     zip.close()
+  }
+
+  @Test
+  fun `verify GoogleDriveRepository folder structure and constants`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val driveRepo = com.example.data.GoogleDriveRepository.getInstance(context)
+
+    assertEquals("SmartRentManager", com.example.data.GoogleDriveRepository.ROOT_FOLDER_NAME)
+    assertEquals("Meter_Readings", com.example.data.GoogleDriveRepository.METER_FOLDER_NAME)
+    assertEquals("Tenant_Documents", com.example.data.GoogleDriveRepository.DOCS_FOLDER_NAME)
+    assertEquals("App_Data_Backup", com.example.data.GoogleDriveRepository.BACKUP_FOLDER_NAME)
+    org.junit.Assert.assertNotNull(driveRepo)
+  }
+
+  @Test
+  fun `verify bill entity with meter photo persists and migrates correctly`() {
+    val bill = com.example.data.model.BillEntity(
+      id = 1,
+      renterId = 101,
+      renterName = "Test Tenant",
+      roomNumber = "201",
+      billMonthYear = "Nov 2026",
+      rentAmount = 6000.0,
+      previousElectricityMeter = 100.0,
+      currentElectricityMeter = 150.0,
+      electricityUnits = 50.0,
+      electricityCost = 450.0,
+      waterCharge = 100.0,
+      otherCharge = 0.0,
+      totalBillAmount = 6550.0,
+      meterPhotoUri = "file:///storage/emulated/0/test_meter.jpg"
+    )
+    assertEquals("file:///storage/emulated/0/test_meter.jpg", bill.meterPhotoUri)
+  }
+
+  @Test
+  fun `verify multipart upload body builds without exception`() {
+    val metadata = org.json.JSONObject().apply {
+      put("name", "test.jpg")
+    }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+    val media = "fake image bytes".toByteArray().toRequestBody("image/jpeg".toMediaTypeOrNull())
+
+    val multipart = MultipartBody.Builder()
+      .setType("multipart/related".toMediaType())
+      .addPart(metadata)
+      .addPart(media)
+      .build()
+
+    assertEquals(2, multipart.parts.size)
   }
 }

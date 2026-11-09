@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.BillEntity
 import com.example.data.model.ExpenseEntity
 import com.example.data.model.PaymentLogEntity
+import com.example.data.model.RenterEntity
+import com.example.data.model.RoomEntity
 import com.example.ui.theme.*
 import com.example.viewmodel.LedgerOverviewState
 import java.text.SimpleDateFormat
@@ -43,6 +45,8 @@ fun ReportsScreen(
     recentPayments: List<PaymentLogEntity>,
     bills: List<BillEntity> = emptyList(),
     expenses: List<ExpenseEntity> = emptyList(),
+    renters: List<RenterEntity> = emptyList(),
+    rooms: List<RoomEntity> = emptyList(),
     selectedLanguage: String = "EN",
     onExportClick: () -> Unit = {},
     onAddExpenseClick: () -> Unit = {}
@@ -136,6 +140,40 @@ fun ReportsScreen(
     val netCashProfit = totalInflow - totalOutflow
     val electricityMargin = electricityCollected - govtElectricityBillPaid
     val isElectricitySurplus = electricityMargin >= 0
+
+    // 4. ANNUAL P&L & VACANCY LOSS ANALYTICS
+    val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+
+    val annualPayments = remember(recentPayments, currentYear) {
+        recentPayments.filter { p ->
+            val cal = Calendar.getInstance().apply { timeInMillis = p.paymentDate }
+            cal.get(Calendar.YEAR) == currentYear
+        }
+    }
+    val annualRentCollected = annualPayments.sumOf { it.amountPaid }
+
+    val annualExpensesList = remember(expenses, currentYear) {
+        expenses.filter { e ->
+            val cal = Calendar.getInstance().apply { timeInMillis = e.dateMs }
+            cal.get(Calendar.YEAR) == currentYear
+        }
+    }
+    val annualExpensesTotal = annualExpensesList.sumOf { it.amount }
+    val annualNetProfit = annualRentCollected - annualExpensesTotal
+
+    // Vacancy Analysis
+    val totalRoomsCount = if (rooms.isNotEmpty()) rooms.size else maxOf(overviewState.totalRoomsCount, renters.size)
+    val occupiedRoomsCount = if (rooms.isNotEmpty()) rooms.count { it.isOccupied } else overviewState.activeRentersCount
+    val vacantRoomsCount = (totalRoomsCount - occupiedRoomsCount).coerceAtLeast(0)
+    val occupancyRate = if (totalRoomsCount > 0) ((occupiedRoomsCount.toDouble() / totalRoomsCount.toDouble()) * 100.0).toInt() else 100
+
+    val vacantRoomsList = remember(rooms) { rooms.filter { !it.isOccupied } }
+    val monthlyVacancyLoss = if (vacantRoomsList.isNotEmpty()) {
+        vacantRoomsList.sumOf { it.defaultMonthlyRent }
+    } else if (vacantRoomsCount > 0) {
+        vacantRoomsCount * 5000.0
+    } else 0.0
+    val annualVacancyLoss = monthlyVacancyLoss * 12
 
     // WhatsApp share function
     fun shareProfitSummary() {
@@ -476,41 +514,226 @@ fun ReportsScreen(
                             }
                         }
 
-                        // Collection Performance Gauge Mini Card
+                        // Annual Performance & Vacancy Opportunity Loss Card
                         item {
                             Card(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                                 border = BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.fillMaxWidth()
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("annual_pnl_vacancy_card")
                             ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Text(
-                                        text = if (isHindi) "कमरों की स्थिति और पेंडिंग बकाया" else "Occupancy & Outstanding Summary",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = colors.textPrimary
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    // Header
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.accentTeal.copy(alpha = 0.15f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Analytics,
+                                                    contentDescription = null,
+                                                    tint = colors.accentTeal,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isHindi) "वार्षिक लाभ-हानि व ऑक्यूपेंसी ($currentYear)" else "Annual P&L & Occupancy ($currentYear)",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = colors.accentTeal.copy(alpha = 0.12f),
+                                            border = BorderStroke(1.dp, colors.accentTeal.copy(alpha = 0.3f))
+                                        ) {
+                                            Text(
+                                                text = "FY $currentYear",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = colors.accentTeal,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = colors.border)
+
+                                    // Annual 3-Metric Row (Collections, Expenses, Net Profit)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ReportMetricBox(
-                                            title = if (isHindi) "कुल बकाया (Due)" else "Outstanding Due",
-                                            value = "₹${"%,.0f".format(overviewState.totalRentDue)}",
-                                            color = colors.rentDueText,
-                                            bgColor = colors.rentDueBg,
-                                            borderColor = colors.rentDueBorder,
+                                            title = if (isHindi) "कुल आवक (Inflow)" else "Collected",
+                                            value = "₹${"%,.0f".format(annualRentCollected)}",
+                                            color = Color(0xFF16A34A),
+                                            bgColor = if (colors.isDark) Color(0xFF0F291E) else Color(0xFFDCFCE7),
+                                            borderColor = if (colors.isDark) Color(0xFF14532D) else Color(0xFF86EFAC),
                                             modifier = Modifier.weight(1f)
                                         )
                                         ReportMetricBox(
-                                            title = if (isHindi) "कमरे भरे (Rooms)" else "Occupancy",
-                                            value = "${overviewState.activeRentersCount} / ${overviewState.totalRoomsCount}",
-                                            color = colors.textPrimary,
-                                            bgColor = if (colors.isDark) colors.surfaceVariant else Slate100,
-                                            borderColor = colors.border,
+                                            title = if (isHindi) "कुल खर्च (Expense)" else "Expenses",
+                                            value = "₹${"%,.0f".format(annualExpensesTotal)}",
+                                            color = Color(0xFFDC2626),
+                                            bgColor = if (colors.isDark) Color(0xFF2E151B) else Color(0xFFFEE2E2),
+                                            borderColor = if (colors.isDark) Color(0xFF7F1D1D) else Color(0xFFFCA5A5),
                                             modifier = Modifier.weight(1f)
+                                        )
+                                        ReportMetricBox(
+                                            title = if (isHindi) "सालाना मुनाफा" else "Net Annual",
+                                            value = "₹${"%,.0f".format(annualNetProfit)}",
+                                            color = if (annualNetProfit >= 0) colors.accentTeal else Color(0xFFDC2626),
+                                            bgColor = if (colors.isDark) Color(0xFF132338) else Color(0xFFE0F2FE),
+                                            borderColor = if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFBAE6FD),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+
+                                    // Occupancy Rate Progress
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (isHindi) "कमरा ऑक्यूपेंसी दर: $occupancyRate%" else "Occupancy Rate: $occupancyRate%",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "$occupiedRoomsCount / $totalRoomsCount ${if (isHindi) "कमरे भरे हैं" else "Rooms Filled"}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.textMuted
+                                            )
+                                        }
+
+                                        LinearProgressIndicator(
+                                            progress = { (occupancyRate / 100f).coerceIn(0f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(4.dp)),
+                                            color = if (occupancyRate >= 80) Color(0xFF10B981) else if (occupancyRate >= 50) Color(0xFFF59E0B) else Color(0xFFEF4444),
+                                            trackColor = if (colors.isDark) Color(0xFF334155) else Color(0xFFE2E8F0)
+                                        )
+                                    }
+
+                                    // Vacancy Loss Box
+                                    if (vacantRoomsCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (colors.isDark) Color(0xFF261820) else Color(0xFFFFF1F2),
+                                            border = BorderStroke(1.dp, if (colors.isDark) Color(0xFF881337) else Color(0xFFFECDD3)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "⚠️ $vacantRoomsCount ${if (isHindi) "कमरे खाली हैं (Vacancy Loss)" else "Vacant Rooms"}",
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 13.sp,
+                                                        color = Color(0xFFE11D48)
+                                                    )
+                                                    Text(
+                                                        text = "-₹${"%,.0f".format(monthlyVacancyLoss)} / mo",
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 13.sp,
+                                                        color = Color(0xFFE11D48)
+                                                    )
+                                                }
+
+                                                Text(
+                                                    text = if (isHindi) {
+                                                        "खाली कमरों के कारण संभावित सालाना नुकसान: -₹${"%,.0f".format(annualVacancyLoss)}। इन कमरों को किराये पर देकर आप यह राशि सीधे अपने मुनाफे में जोड़ सकते हैं।"
+                                                    } else {
+                                                        "Annual potential vacancy opportunity loss: -₹${"%,.0f".format(annualVacancyLoss)}. Renting out these rooms will recover this amount directly into your profit."
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    color = if (colors.isDark) Color(0xFFFDA4AF) else Color(0xFF9F1239),
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (colors.isDark) Color(0xFF0F291E) else Color(0xFFECFDF5),
+                                            border = BorderStroke(1.dp, if (colors.isDark) Color(0xFF14532D) else Color(0xFFA7F3D0)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(text = "🌟", fontSize = 18.sp)
+                                                Column {
+                                                    Text(
+                                                        text = if (isHindi) "100% ऑक्यूपेंसी! कोई खाली कमरा नहीं" else "100% Full Occupancy! Zero Vacancy Loss",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp,
+                                                        color = Color(0xFF047857)
+                                                    )
+                                                    Text(
+                                                        text = if (isHindi) "बधाई! आपके सभी कमरे 100% कमाई कर रहे हैं।" else "Congratulations! Every single room is generating rent.",
+                                                        fontSize = 11.sp,
+                                                        color = if (colors.isDark) Color(0xFF6EE7B7) else Color(0xFF065F46)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Outstanding summary line
+                                    HorizontalDivider(color = colors.border)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "किरायेदारों पर वर्तमान कुल बकाया" else "Total Uncollected Due Across All Rooms",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textMuted
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(overviewState.totalRentDue)}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (overviewState.totalRentDue > 0) colors.rentDueText else colors.rentPaidText
                                         )
                                     }
                                 }

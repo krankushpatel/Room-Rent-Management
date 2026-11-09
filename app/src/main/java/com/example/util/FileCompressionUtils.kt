@@ -108,6 +108,26 @@ object FileCompressionUtils {
     }
 
     /**
+     * Copies a selected photo to app internal storage directory and returns a local file URI
+     * for instant offline access and background uploading.
+     */
+    fun saveImageLocally(context: Context, sourceUri: Uri, filenamePrefix: String = "img"): String? {
+        return try {
+            val docsDir = File(context.filesDir, "meter_photos").apply { mkdirs() }
+            val targetFile = File(docsDir, "${filenamePrefix}.jpg")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            Uri.fromFile(targetFile).toString()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            sourceUri.toString()
+        }
+    }
+
+    /**
      * Check if a given URI or URL represents a PDF document
      */
     fun isPdf(context: Context?, uriString: String?): Boolean {

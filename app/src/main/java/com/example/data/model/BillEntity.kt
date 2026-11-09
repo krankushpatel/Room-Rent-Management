@@ -26,5 +26,6 @@ data class BillEntity(
     val billingPeriod: String = "", // e.g. "15th Aug 2026 to 1st Sep 2026"
     val previousDueAmount: Double = 0.0, // Previous unpaid dues consolidated in this bill
     val advanceAdjusted: Double = 0.0, // Advance credit deducted from this bill
-    val billType: String = "COMBINED" // "COMBINED", "RENT_ONLY", "UTILITY_ONLY"
+    val billType: String = "COMBINED", // "COMBINED", "RENT_ONLY", "UTILITY_ONLY"
+    val meterPhotoUri: String? = null // Optional electricity submeter photo saved to user's Google Drive
 )
