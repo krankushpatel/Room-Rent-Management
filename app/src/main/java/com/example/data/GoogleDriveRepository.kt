@@ -661,6 +661,224 @@ class GoogleDriveRepository(private val context: Context) {
     }
 
     /**
+     * Downloads a file from Google Drive by its fileId and saves it to local destination File.
+     */
+    suspend fun downloadFileFromDrive(token: String, fileId: String, targetFile: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful && resp.body != null) {
+                    targetFile.parentFile?.mkdirs()
+                    targetFile.outputStream().use { fos ->
+                        resp.body!!.byteStream().copyTo(fos)
+                    }
+                    Log.i(TAG, "Successfully downloaded file $fileId to ${targetFile.absolutePath}")
+                    return@withContext true
+                } else {
+                    Log.w(TAG, "downloadFileFromDrive failed HTTP ${resp.code}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "downloadFileFromDrive error for $fileId: ${e.message}")
+        }
+        return@withContext false
+    }
+
+    /**
+     * Searches for a file in a specific Drive folder by name query and returns its fileId.
+     */
+    suspend fun searchFileInFolder(token: String, folderId: String, queryName: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val q = "'$folderId' in parents and trashed = false and name contains '$queryName'"
+            val url = "https://www.googleapis.com/drive/v3/files".toHttpUrl().newBuilder()
+                .addQueryParameter("q", q)
+                .addQueryParameter("fields", "files(id, name, createdTime)")
+                .addQueryParameter("orderBy", "createdTime desc")
+                .addQueryParameter("pageSize", "5")
+                .build()
+
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val bodyStr = resp.body?.string() ?: ""
+                    val json = JSONObject(bodyStr)
+                    val files = json.optJSONArray("files")
+                    if (files != null && files.length() > 0) {
+                        val foundId = files.getJSONObject(0).optString("id")
+                        Log.i(TAG, "searchFileInFolder found '$queryName' -> $foundId")
+                        return@withContext foundId
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "searchFileInFolder error for $queryName: ${e.message}")
+        }
+        return@withContext null
+    }
+
+    /**
+     * Restores a meter photo from user's Google Drive (Meter_Readings folder) to local device
+     * when the local file does not exist (e.g. after fresh login on another device).
+     */
+    suspend fun restoreMeterPhotoFromDrive(
+        activity: Activity? = null,
+        renterName: String,
+        roomNumber: String,
+        monthYear: String,
+        targetFile: File
+    ): String? = withContext(Dispatchers.IO) {
+        if (!appPreferences.isGoogleDriveSyncEnabled && !_hasDrivePermission.value) return@withContext null
+        val token = getAccessToken(activity) ?: return@withContext null
+        val hierarchy = getAppFolderHierarchy(token) ?: return@withContext null
+        val meterFolderId = hierarchy["meter"] ?: hierarchy["root"] ?: return@withContext null
+
+        val cleanMonth = monthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+        val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
+        val cleanName = renterName.replace("\\s+".toRegex(), "_")
+
+        // Strictly search for files belonging to this specific renter/room AND this specific bill cycle
+        // NEVER search broad queries like "meter_bill" or just month, which caused cross-bill bleeding!
+        val queries = listOf(
+            "${cleanRoom}_${cleanName}_meter_bill_${cleanMonth}",
+            "${cleanRoom}_meter_bill_${cleanMonth}"
+        )
+
+        for (query in queries) {
+            val fileId = searchFileInFolder(token, meterFolderId, query)
+            if (!fileId.isNullOrBlank()) {
+                val downloaded = downloadFileFromDrive(token, fileId, targetFile)
+                if (downloaded && targetFile.exists() && targetFile.length() > 0) {
+                    Log.i(TAG, "Restored meter photo from Google Drive: ${targetFile.absolutePath}")
+                    return@withContext Uri.fromFile(targetFile).toString()
+                }
+            }
+        }
+        return@withContext null
+    }
+
+    /**
+     * Deletes a file from Google Drive by its fileId.
+     */
+    suspend fun deleteFileFromDrive(token: String, fileId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$fileId")
+                .addHeader("Authorization", "Bearer $token")
+                .delete()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val success = resp.isSuccessful || resp.code == 204
+                Log.i(TAG, "deleteFileFromDrive '$fileId': HTTP ${resp.code} success=$success")
+                return@withContext success
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteFileFromDrive error for $fileId: ${e.message}")
+        }
+        return@withContext false
+    }
+
+    /**
+     * Searches for all files in a folder matching a query substring.
+     */
+    suspend fun searchAllFilesByQuery(token: String, folderId: String, queryName: String): List<String> = withContext(Dispatchers.IO) {
+        val fileIds = mutableListOf<String>()
+        try {
+            val q = "'$folderId' in parents and trashed = false and name contains '$queryName'"
+            val url = "https://www.googleapis.com/drive/v3/files".toHttpUrl().newBuilder()
+                .addQueryParameter("q", q)
+                .addQueryParameter("fields", "files(id, name)")
+                .addQueryParameter("pageSize", "50")
+                .build()
+
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val bodyStr = resp.body?.string() ?: ""
+                    val json = JSONObject(bodyStr)
+                    val files = json.optJSONArray("files")
+                    if (files != null) {
+                        for (i in 0 until files.length()) {
+                            val id = files.getJSONObject(i).optString("id")
+                            if (id.isNotBlank()) fileIds.add(id)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "searchAllFilesByQuery error for $queryName: ${e.message}")
+        }
+        return@withContext fileIds
+    }
+
+    /**
+     * Deletes all documents and meter photos belonging to a renter from Google Drive
+     * when the renter is removed from the property.
+     */
+    suspend fun deleteAllRenterFilesFromDrive(
+        activity: Activity? = null,
+        renterName: String,
+        roomNumber: String
+    ): Int = withContext(Dispatchers.IO) {
+        val token = getAccessToken(activity) ?: return@withContext 0
+        val hierarchy = getAppFolderHierarchy(token) ?: return@withContext 0
+        val docsFolderId = hierarchy["docs"]
+        val meterFolderId = hierarchy["meter"]
+
+        val cleanName = renterName.replace("\\s+".toRegex(), "_")
+        val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
+        val prefix = "${cleanRoom}_${cleanName}"
+
+        val filesToDelete = mutableSetOf<String>()
+
+        if (!docsFolderId.isNullOrBlank()) {
+            filesToDelete.addAll(searchAllFilesByQuery(token, docsFolderId, prefix))
+        }
+        if (!meterFolderId.isNullOrBlank()) {
+            filesToDelete.addAll(searchAllFilesByQuery(token, meterFolderId, prefix))
+        }
+
+        var deletedCount = 0
+        for (fileId in filesToDelete) {
+            if (deleteFileFromDrive(token, fileId)) {
+                deletedCount++
+            }
+        }
+        Log.i(TAG, "Deleted $deletedCount files from Google Drive for renter '$renterName' (Room: $roomNumber)")
+        return@withContext deletedCount
+    }
+
+    /**
+     * Completely resets all Google Drive session tokens, folder IDs, and cached permissions.
+     * Called on Sign Out to ensure 100% isolation across different Gmail accounts.
+     */
+    fun resetDriveSession() {
+        cachedAccessToken = null
+        tokenExpiryMs = 0L
+        _hasDrivePermission.value = false
+        _isDriveSyncing.value = false
+        _driveStatusMessage.value = ""
+        appPreferences.googleDriveFolderId = null
+        appPreferences.isGoogleDriveSyncEnabled = false
+        Log.i(TAG, "Google Drive session and cached tokens successfully reset.")
+    }
+
+    /**
      * Uploads complete database JSON export backup to Google Drive / SmartRentManager / App_Data_Backup
      */
     suspend fun backupDataJsonToDrive(

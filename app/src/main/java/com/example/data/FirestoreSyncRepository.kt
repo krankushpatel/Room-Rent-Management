@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import java.io.File
 import com.example.auth.AuthManager
 import com.example.data.dao.RentDao
 import com.example.data.model.BillEntity
@@ -442,13 +443,27 @@ class FirestoreSyncRepository(
         )
     }
 
-    private fun parseBillFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): BillEntity {
-        return BillEntity(
+    private suspend fun parseBillFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): BillEntity {
+        val rawMeterPhoto = doc.getString("meterPhotoUri")
+        val renterId = doc.getLong("renterId")?.toInt() ?: 0
+        val renterName = doc.getString("renterName") ?: ""
+        val roomNumber = doc.getString("roomNumber") ?: ""
+        val billMonthYear = doc.getString("billMonthYear") ?: ""
+
+        // 1. Resolve against local device storage first (Fast offline access)
+        val localResolvedUri = if (context != null) {
+            FileCompressionUtils.resolveMeterPhotoUri(context, rawMeterPhoto, renterId, billMonthYear)
+        } else null
+
+        val existing = rentDao.getBillById(validId)
+        val finalMeterUri = localResolvedUri ?: existing?.meterPhotoUri ?: rawMeterPhoto?.ifBlank { null }
+
+        val parsedBill = BillEntity(
             id = validId,
-            renterId = doc.getLong("renterId")?.toInt() ?: 0,
-            renterName = doc.getString("renterName") ?: "",
-            roomNumber = doc.getString("roomNumber") ?: "",
-            billMonthYear = doc.getString("billMonthYear") ?: "",
+            renterId = renterId,
+            renterName = renterName,
+            roomNumber = roomNumber,
+            billMonthYear = billMonthYear,
             rentAmount = doc.getDouble("rentAmount") ?: 0.0,
             previousElectricityMeter = doc.getDouble("previousElectricityMeter") ?: 0.0,
             currentElectricityMeter = doc.getDouble("currentElectricityMeter") ?: 0.0,
@@ -465,8 +480,37 @@ class FirestoreSyncRepository(
             billingPeriod = doc.getString("billingPeriod") ?: "",
             previousDueAmount = doc.getDouble("previousDueAmount") ?: 0.0,
             advanceAdjusted = doc.getDouble("advanceAdjusted") ?: 0.0,
-            billType = doc.getString("billType") ?: "COMBINED"
+            billType = doc.getString("billType") ?: "COMBINED",
+            meterPhotoUri = finalMeterUri
         )
+
+        // 2. If photo is not available locally, restore it from Google Drive in background
+        if (localResolvedUri == null && !rawMeterPhoto.isNullOrBlank() && context != null) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val cleanMonth = billMonthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+                    val fileName = File(rawMeterPhoto).name.ifBlank { "meter_bill_${renterId}_${cleanMonth}.jpg" }
+                    val targetFile = File(context.filesDir, "meter_photos/$fileName")
+                    val driveUri = GoogleDriveRepository.getInstance(context).restoreMeterPhotoFromDrive(
+                        activity = null,
+                        renterName = renterName,
+                        roomNumber = roomNumber,
+                        monthYear = billMonthYear,
+                        targetFile = targetFile
+                    )
+                    if (driveUri != null) {
+                        val updated = rentDao.getBillById(validId)?.copy(meterPhotoUri = driveUri)
+                        if (updated != null) {
+                            rentDao.updateBill(updated)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w("FirestoreSync", "Could not restore meter photo from Drive: ${e.message}")
+                }
+            }
+        }
+
+        return parsedBill
     }
 
     private fun parsePaymentFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot, validId: Int): PaymentLogEntity {
@@ -607,33 +651,7 @@ class FirestoreSyncRepository(
 
     fun pushBill(bill: BillEntity) {
         val userId = currentUserId ?: return
-        val map = mapOf(
-            "id" to bill.id,
-            "renterId" to bill.renterId,
-            "renterName" to bill.renterName,
-            "roomNumber" to bill.roomNumber,
-            "billMonthYear" to bill.billMonthYear,
-            "rentAmount" to bill.rentAmount,
-            "previousElectricityMeter" to bill.previousElectricityMeter,
-            "currentElectricityMeter" to bill.currentElectricityMeter,
-            "electricityUnits" to bill.electricityUnits,
-            "electricityCost" to bill.electricityCost,
-            "waterCharge" to bill.waterCharge,
-            "otherCharge" to bill.otherCharge,
-            "otherNote" to bill.otherNote,
-            "totalBillAmount" to bill.totalBillAmount,
-            "paidAmount" to bill.paidAmount,
-            "status" to bill.status,
-            "createdDate" to bill.createdDate,
-            "dueDate" to bill.dueDate,
-            "billingPeriod" to bill.billingPeriod,
-            "previousDueAmount" to bill.previousDueAmount,
-            "advanceAdjusted" to bill.advanceAdjusted,
-            "billType" to bill.billType
-        )
-        db?.collection("users")?.document(userId)
-            ?.collection("bills")?.document(bill.id.toString())
-            ?.set(map, SetOptions.merge())
+        pushBillWithUser(bill, userId)
     }
 
     fun pushPayment(payment: PaymentLogEntity) {
@@ -850,7 +868,14 @@ class FirestoreSyncRepository(
     }
 
     private fun pushBillWithUser(bill: BillEntity, userId: String) {
-        val map = mapOf(
+        // Store ONLY the lightweight relative path/reference in Firestore (Zero Base64 images!)
+        val storedPath = FileCompressionUtils.toRelativeStoragePath(
+            bill.meterPhotoUri,
+            bill.renterId,
+            bill.billMonthYear
+        )
+
+        val map = mutableMapOf<String, Any?>(
             "id" to bill.id,
             "renterId" to bill.renterId,
             "renterName" to bill.renterName,
@@ -874,6 +899,9 @@ class FirestoreSyncRepository(
             "advanceAdjusted" to bill.advanceAdjusted,
             "billType" to bill.billType
         )
+        if (!storedPath.isNullOrBlank()) {
+            map["meterPhotoUri"] = storedPath
+        }
         db?.collection("users")?.document(userId)
             ?.collection("bills")?.document(bill.id.toString())
             ?.set(map, SetOptions.merge())

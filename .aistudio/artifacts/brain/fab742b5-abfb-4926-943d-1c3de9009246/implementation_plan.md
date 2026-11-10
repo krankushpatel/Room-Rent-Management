@@ -69,6 +69,24 @@ Elevate **Room Rent Manager** with three powerful workflow automation and analyt
   - Calculates potential gross rent if 100% occupied vs. actual rent collected.
   - Highlights: `⚠️ ₹24,000 lost to vacancy this year (Avg 1.5 empty rooms)`.
 
+### 2.4 Historical Submeter Photo Proof Viewing & Dual-Tier Storage Architecture
+- **Single Scoped Location**: Consolidated inside the *Electricity Meter Readings* card in Bill Details.
+- **Fullscreen HD Inspection**: Both Bill Generation and Bill Details provide tap-to-zoom fullscreen inspection of meter dials and digits.
+- **Lightweight Firestore Storage (Zero Base64 in Database)**:
+  - Firestore bill document stores only the clean, lightweight relative path string: `meter_photos/meter_bill_${renterId}_${monthYear}.jpg` (a few bytes, zero DB bloat).
+- **Dual-Tier Image Storage (Local + Google Drive)**:
+  - **Local Device Storage**: Image is saved in `context.filesDir/meter_photos/` with auto-downscaling for lightning-fast offline loading.
+  - **Google Drive Storage**: Image is backed up to `SmartRentManager/Meter_Readings` for zero-cost permanent cloud backup.
+- **Strict 1-to-1 Bill Scoping (Zero Cross-Bill Bleed)**:
+  - Removed all broad matching fallbacks. Every photo lookup strictly requires the exact `renterId` and bill `monthYear`.
+  - Drive queries strictly match `${cleanRoom}_${cleanName}_meter_bill_${cleanMonth}` — never searching generic queries.
+  - Bills generated without a photo remain strictly blank without borrowing from previous months or other renters.
+- **Complete Multi-Account Isolation**:
+  - `signOut()` wipes all local cached meter photos and synced documents from internal storage.
+  - `resetDriveSession()` resets all Google Drive OAuth tokens, folder IDs, and permission states to prevent cross-account leakage when switching Gmail accounts.
+- **Automatic Google Drive Deletion on Renter Removal**:
+  - When a renter or past tenant is deleted, `deleteAllRenterFilesFromDrive` automatically queries Google Drive and deletes all of their tenant documents and meter reading photos. Local caches for that renter are also purged.
+
 ---
 
 ## 3. Key Product Decisions & Trade-Offs

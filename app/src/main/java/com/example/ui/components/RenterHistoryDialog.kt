@@ -2,6 +2,10 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import java.io.File
+import com.example.data.GoogleDriveRepository
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,7 +78,8 @@ fun RenterHistoryDialog(
     onEditTenant: (RenterEntity) -> Unit = {},
     onCollectPayment: (RenterEntity) -> Unit = {},
     onAddBill: (RenterEntity) -> Unit = {},
-    onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> }
+    onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> },
+    onUpdateBillMeterPhoto: (billId: Int, newPhotoUri: String) -> Unit = { _, _ -> }
 ) {
     val isHindi = selectedLanguage == "HI"
     val context = LocalContext.current
@@ -87,6 +92,22 @@ fun RenterHistoryDialog(
     var fullscreenImageTitle by remember { mutableStateOf("Aadhar / Document View") }
     var selectedBillForDetails by remember { mutableStateOf<BillEntity?>(null) }
     var selectedPaymentForDetails by remember { mutableStateOf<PaymentLogEntity?>(null) }
+
+    var billMeterPhotoLauncherBillId by remember { mutableStateOf<Int?>(null) }
+    val updateBillMeterPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val targetBillId = billMeterPhotoLauncherBillId
+        if (uri != null && targetBillId != null) {
+            val localPath = FileCompressionUtils.saveImageLocally(context, uri, "bill_meter_${System.currentTimeMillis()}")
+            val finalPath = localPath ?: uri.toString()
+            onUpdateBillMeterPhoto(targetBillId, finalPath)
+            if (selectedBillForDetails?.id == targetBillId) {
+                selectedBillForDetails = selectedBillForDetails?.copy(meterPhotoUri = finalPath)
+            }
+            android.widget.Toast.makeText(context, if (isHindi) "मीटर फोटो अपडेट हो गई" else "Meter photo updated successfully", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val sortedBills = remember(bills) {
         bills.sortedWith(
@@ -924,6 +945,35 @@ fun RenterHistoryDialog(
                                                             fontWeight = FontWeight.Bold,
                                                             maxLines = 1
                                                         )
+                                                        val ledgerBillPhoto = bill.meterPhotoUri
+                                                        if (!ledgerBillPhoto.isNullOrBlank()) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(4.dp),
+                                                                color = Color(0xFFFEF3C7),
+                                                                modifier = Modifier
+                                                                    .padding(top = 2.dp)
+                                                                    .clickable {
+                                                                        fullscreenImageUri = ledgerBillPhoto
+                                                                        fullscreenSecondaryImageUri = null
+                                                                        fullscreenInitialTab = 0
+                                                                        fullscreenImageTitle = if (isHindi) "सब-मीटर फोटो (${bill.renterName} - ${bill.roomNumber})" else "Sub-meter Photo (${bill.renterName} - ${bill.roomNumber})"
+                                                                    }
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    Text("📷", fontSize = 9.sp)
+                                                                    Text(
+                                                                        text = if (isHindi) "फोटो" else "Photo",
+                                                                        fontSize = 9.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = Color(0xFF92400E)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                     Icon(
                                                         imageVector = Icons.Default.ChevronRight,
@@ -1614,9 +1664,103 @@ fun RenterHistoryDialog(
                                 text = formattedAddress,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (addressParts.isNotEmpty()) Slate900 else Color(0xFF64748B),
                                 lineHeight = 18.sp
                             )
+                        }
+                    }
+
+                    // Initial Electricity Meter & Photo (दाखिला मीटर रीडिंग व फोटो)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Slate50),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(imageVector = Icons.Default.Bolt, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (isHindi) "शुरुआती बिजली मीटर (Move-in Meter)" else "Initial Electricity Meter",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                }
+                                Text(
+                                    text = "${"%.1f".format(renter.initialElectricityMeter)} kWh",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF92400E)
+                                )
+                            }
+
+                            if (!renter.meterPhotoUri.isNullOrBlank()) {
+                                HorizontalDivider(color = Color(0xFFE2E8F0))
+                                Surface(
+                                    onClick = {
+                                        fullscreenImageUri = renter.meterPhotoUri
+                                        fullscreenSecondaryImageUri = null
+                                        fullscreenInitialTab = 0
+                                        fullscreenImageTitle = if (isHindi) "शुरुआती मीटर फोटो (${renter.fullName} - ${renter.roomNumber})" else "Initial Meter Photo (${renter.fullName} - ${renter.roomNumber})"
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFFEF3C7),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = renter.meterPhotoUri,
+                                                contentDescription = "Initial Meter Photo",
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFFE2E8F0)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = if (isHindi) "📷 शुरुआती मीटर फोटो देखें" else "📷 View Initial Meter Photo",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF92400E)
+                                                )
+                                                Text(
+                                                    text = if (isHindi) "कमरा लेने के समय की फोटो • ज़ूम करें" else "Photo taken at move-in • Tap to zoom",
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFFB45309),
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ZoomIn,
+                                            contentDescription = null,
+                                            tint = Color(0xFF92400E),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1857,6 +2001,33 @@ fun RenterHistoryDialog(
         val consolidatedTotal = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
         val unpaidBalance = if (bill.status == "PAID") 0.0 else (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
         val billDateStr = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
+        val initialResolved = remember(bill.id, bill.meterPhotoUri) {
+            FileCompressionUtils.resolveMeterPhotoUri(context, bill.meterPhotoUri, renter.id, bill.billMonthYear)
+        }
+        var dynamicPhotoUri by remember(bill.id, initialResolved) { mutableStateOf(initialResolved) }
+        val billPhotoUri = dynamicPhotoUri
+
+        LaunchedEffect(bill.id, bill.meterPhotoUri) {
+            if (!bill.meterPhotoUri.isNullOrBlank() && dynamicPhotoUri == null) {
+                // Fetch from Google Drive if not found on local device
+                val cleanMonth = bill.billMonthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+                val fileName = (File(bill.meterPhotoUri ?: "").name).ifBlank { "meter_bill_${renter.id}_${cleanMonth}.jpg" }
+                val targetFile = File(context.filesDir, "meter_photos/$fileName")
+                val restored: String? = GoogleDriveRepository.getInstance(context).restoreMeterPhotoFromDrive(
+                    activity = null,
+                    renterName = bill.renterName,
+                    roomNumber = bill.roomNumber,
+                    monthYear = bill.billMonthYear,
+                    targetFile = targetFile
+                )
+                if (!restored.isNullOrBlank()) {
+                    dynamicPhotoUri = restored
+                    onUpdateBillMeterPhoto(bill.id, restored)
+                }
+            } else if (bill.meterPhotoUri != dynamicPhotoUri && dynamicPhotoUri != null) {
+                onUpdateBillMeterPhoto(bill.id, dynamicPhotoUri!!)
+            }
+        }
 
         Dialog(
             onDismissRequest = { selectedBillForDetails = null },
@@ -1995,8 +2166,8 @@ fun RenterHistoryDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Electricity Readings Box (only if electricity cost or reading > 0)
-                    if (bill.electricityCost > 0 || bill.currentElectricityMeter > 0 || bill.electricityUnits > 0) {
+                    // Electricity Readings & Sub-meter Photo Box
+                    if (bill.electricityCost > 0 || bill.currentElectricityMeter > 0 || bill.electricityUnits > 0 || !bill.meterPhotoUri.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFFFFFBEB),
@@ -2048,6 +2219,154 @@ fun RenterHistoryDialog(
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF92400E)
                                     )
+                                }
+
+                                // Submeter Photo Proof (Inside Electricity Meter Readings card only)
+                                HorizontalDivider(color = Color(0xFFFDE68A))
+                                if (!billPhotoUri.isNullOrBlank()) {
+                                    Surface(
+                                        onClick = {
+                                            fullscreenImageUri = billPhotoUri
+                                            fullscreenSecondaryImageUri = null
+                                            fullscreenInitialTab = 0
+                                            fullscreenImageTitle = if (isHindi) "सब-मीटर फोटो (${bill.renterName} - ${bill.roomNumber})" else "Sub-meter Photo (${bill.renterName} - ${bill.roomNumber})"
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFFEF3C7),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                AsyncImage(
+                                                    model = billPhotoUri,
+                                                    contentDescription = "Meter Reading Photo",
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .border(1.dp, Color(0xFFD97706), RoundedCornerShape(6.dp))
+                                                        .background(Color(0xFFE2E8F0)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = if (isHindi) "📷 सब-मीटर रीडिंग फोटो देखें" else "📷 View Sub-meter Reading Photo",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF92400E)
+                                                    )
+                                                    Text(
+                                                        text = if (isHindi) "गूगल ड्राइव में सुरक्षित • टैप करके बड़ा देखें" else "Saved in Google Drive • Tap to zoom",
+                                                        fontSize = 10.sp,
+                                                        color = Color(0xFFB45309),
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    onClick = {
+                                                        fullscreenImageUri = billPhotoUri
+                                                        fullscreenSecondaryImageUri = null
+                                                        fullscreenInitialTab = 0
+                                                        fullscreenImageTitle = if (isHindi) "सब-मीटर फोटो (${bill.renterName} - ${bill.roomNumber})" else "Sub-meter Photo (${bill.renterName} - ${bill.roomNumber})"
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = Color(0xFFF59E0B)
+                                                ) {
+                                                    Text(
+                                                        text = if (isHindi) "देखें" else "View",
+                                                        color = Color.White,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    onClick = {
+                                                        billMeterPhotoLauncherBillId = bill.id
+                                                        updateBillMeterPhotoLauncher.launch("image/*")
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = Color(0xFFFEF3C7),
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD97706))
+                                                ) {
+                                                    Text(
+                                                        text = if (isHindi) "बदलें" else "Change",
+                                                        color = Color(0xFFB45309),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        onClick = {
+                                            billMeterPhotoLauncherBillId = bill.id
+                                            updateBillMeterPhotoLauncher.launch("image/*")
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFFEF3C7),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CameraAlt,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFD97706),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = if (isHindi) "सब-मीटर रीडिंग फोटो" else "Sub-meter Reading Photo",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF92400E)
+                                                    )
+                                                    Text(
+                                                        text = if (isHindi) "फोटो संलग्न नहीं है • जोड़ने हेतु टैप करें" else "Not attached • Tap to attach",
+                                                        fontSize = 10.sp,
+                                                        color = Color(0xFFB45309)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFD97706)
+                                            ) {
+                                                Text(
+                                                    text = if (isHindi) "+ जोड़ें" else "+ Attach",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

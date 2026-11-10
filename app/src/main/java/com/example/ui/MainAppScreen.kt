@@ -604,6 +604,9 @@ fun MainAppScreen(
                 },
                 onSettleDeposit = { renterId, refundAmt, dedAmt, remarks ->
                     viewModel.settleDepositRefund(renterId, refundAmt, dedAmt, remarks)
+                },
+                onUpdateBillMeterPhoto = { billId, newUri ->
+                    viewModel.updateBillMeterPhoto(billId, newUri)
                 }
             )
         }

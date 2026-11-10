@@ -36,7 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
@@ -108,6 +110,7 @@ fun AddBillDialog(
     var currentMeterText by remember { mutableStateOf("") }
     var unitRateText by remember { mutableStateOf(selectedRenter?.electricityUnitRate?.let { "%.1f".format(it) } ?: "8.0") }
     var meterPhotoUri by remember { mutableStateOf<String?>(null) }
+    var showBigMeterPreview by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -116,8 +119,11 @@ fun AddBillDialog(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val localPath = FileCompressionUtils.saveImageLocally(context, uri, "bill_meter_${System.currentTimeMillis()}")
+            val rId = selectedRenter?.id ?: 0
+            val cleanMonth = billMonthYear.replace("\\s+".toRegex(), "_")
+            val localPath = FileCompressionUtils.saveImageLocally(context, uri, "meter_bill_${rId}_${cleanMonth}_${System.currentTimeMillis()}")
             meterPhotoUri = localPath ?: uri.toString()
+            android.widget.Toast.makeText(context, if (isHindi) "मीटर फोटो संलग्न हो गई" else "Meter photo attached", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -595,18 +601,38 @@ fun AddBillDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            AsyncImage(
-                                                model = meterPhotoUri,
-                                                contentDescription = "Meter Photo",
+                                            Box(
                                                 modifier = Modifier
                                                     .size(54.dp)
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .border(1.dp, Color(0xFF86EFAC), RoundedCornerShape(8.dp)),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Column {
+                                                    .border(1.5.dp, Color(0xFF16A34A), RoundedCornerShape(8.dp))
+                                                    .clickable { showBigMeterPreview = true }
+                                            ) {
+                                                AsyncImage(
+                                                    model = meterPhotoUri,
+                                                    contentDescription = "Meter Photo",
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(Color.Black.copy(alpha = 0.25f)),
+                                                    contentAlignment = Alignment.BottomEnd
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Fullscreen,
+                                                        contentDescription = "Zoom Preview",
+                                                        tint = Color.White,
+                                                        modifier = Modifier
+                                                            .size(18.dp)
+                                                            .padding(2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.clickable { showBigMeterPreview = true }) {
                                                 Text(
-                                                    text = if (isHindi) "✓ फोटो संलग्न है" else "✓ Meter Photo Attached",
+                                                    text = if (isHindi) "✓ फोटो संलग्न है (बड़ा देखें)" else "✓ Photo Attached (Tap to zoom)",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFF16A34A)
@@ -874,6 +900,60 @@ fun AddBillDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
                         ) {
                             Text(if (isHindi) "बिल जनरेट करें" else "Generate Bill", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBigMeterPreview && meterPhotoUri != null) {
+        Dialog(
+            onDismissRequest = { showBigMeterPreview = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color.Black.copy(alpha = 0.94f)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = meterPhotoUri,
+                        contentDescription = "Enlarged Meter Photo",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 70.dp),
+                        contentScale = ContentScale.Fit
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 40.dp, start = 16.dp, end = 16.dp)
+                            .align(Alignment.TopCenter),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = if (isHindi) "सब-मीटर फोटो प्रिव्यू (${selectedRenter?.fullName ?: ""})" else "Sub-meter Photo Preview (${selectedRenter?.fullName ?: ""})",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showBigMeterPreview = false },
+                            modifier = Modifier
+                                .background(Color.White.copy(alpha = 0.2f), CircleShape)
+                                .size(40.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
                 }

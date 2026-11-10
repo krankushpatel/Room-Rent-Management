@@ -1,6 +1,8 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.util.Log
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.AuthManager
@@ -429,6 +431,29 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 firestoreSync.pushRoom(room)
             }
             firestoreSync.deleteRenter(renter.id)
+
+            // Delete all documents and meter images of this renter from Google Drive
+            try {
+                googleDriveRepo.deleteAllRenterFilesFromDrive(
+                    activity = null,
+                    renterName = renter.fullName,
+                    roomNumber = renter.roomNumber
+                )
+            } catch (e: Exception) {
+                Log.w("RentViewModel", "Error deleting renter files from Drive: ${e.message}")
+            }
+
+            // Also clean up any local cached meter photos for this renter
+            try {
+                val app = getApplication<Application>()
+                val meterDir = File(app.filesDir, "meter_photos")
+                if (meterDir.exists() && meterDir.isDirectory) {
+                    val renterFiles = meterDir.listFiles { file ->
+                        file.name.contains("meter_bill_${renter.id}_")
+                    }
+                    renterFiles?.forEach { it.delete() }
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -436,6 +461,17 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.deletePastRenter(pastRenter)
             firestoreSync.deletePastRenter(pastRenter.id)
+
+            // Delete all documents and meter images of this past renter from Google Drive
+            try {
+                googleDriveRepo.deleteAllRenterFilesFromDrive(
+                    activity = null,
+                    renterName = pastRenter.name,
+                    roomNumber = pastRenter.roomNumber
+                )
+            } catch (e: Exception) {
+                Log.w("RentViewModel", "Error deleting past renter files from Drive: ${e.message}")
+            }
         }
     }
 
@@ -494,6 +530,27 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         renterName = bill.renterName,
                         roomNumber = bill.roomNumber,
                         localUriString = bill.meterPhotoUri
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun updateBillMeterPhoto(billId: Int, newPhotoUri: String) {
+        viewModelScope.launch {
+            val bill = repository.getBillById(billId) ?: return@launch
+            val updated = bill.copy(meterPhotoUri = newPhotoUri)
+            repository.updateBill(updated)
+            firestoreSync.pushBill(updated)
+
+            if (appPreferences.isGoogleDriveSyncEnabled || googleDriveRepo.hasDrivePermission.value) {
+                try {
+                    googleDriveRepo.uploadRenterDocumentToDrive(
+                        activity = null,
+                        docType = "meter_bill_${bill.billMonthYear.replace("\\s+".toRegex(), "_")}",
+                        renterName = bill.renterName,
+                        roomNumber = bill.roomNumber,
+                        localUriString = newPhotoUri
                     )
                 } catch (_: Exception) {}
             }
@@ -680,6 +737,17 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             appPreferences.landlordName = "My Property"
             appPreferences.landlordPhotoUrl = ""
             appPreferences.lastActiveUserId = null
+
+            // Completely wipe local cached photos to prevent cross-account leak
+            try {
+                val app = getApplication<Application>()
+                File(app.filesDir, "meter_photos").deleteRecursively()
+                File(app.filesDir, "synced_renter_docs").deleteRecursively()
+            } catch (_: Exception) {}
+
+            // Reset Google Drive session and tokens
+            googleDriveRepo.resetDriveSession()
+
             AuthManager.getInstance().signOut()
         }
     }

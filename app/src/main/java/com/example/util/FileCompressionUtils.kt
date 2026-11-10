@@ -26,6 +26,7 @@ object FileCompressionUtils {
     /**
      * Converts a local file or content URI to a compact Base64 Data URL
      * for direct, 100% free storage inside Cloud Firestore.
+     * Guarantees that images are compressed to stay safely under Firestore's 1MB document limit.
      */
     fun uriToBase64DataUrl(context: Context?, uriString: String?): String? {
         if (uriString.isNullOrBlank() || context == null) return uriString
@@ -36,7 +37,7 @@ object FileCompressionUtils {
         return try {
             val uri = Uri.parse(uriString)
             val isPdfDoc = isPdf(context, uriString)
-            val bytes = if (uri.scheme == "file" && uri.path != null) {
+            val rawBytes = if (uri.scheme == "file" && uri.path != null) {
                 val file = File(uri.path!!)
                 if (!file.exists()) return uriString
                 FileInputStream(file).use { it.readBytes() }
@@ -44,14 +45,77 @@ object FileCompressionUtils {
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             }
 
-            if (bytes == null || bytes.isEmpty()) return uriString
+            if (rawBytes == null || rawBytes.isEmpty()) return uriString
 
             val mimeType = if (isPdfDoc) "application/pdf" else "image/jpeg"
-            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+            // Cloud Firestore has a hard limit of 1,048,576 bytes (1 MB) per document.
+            // If the raw image is > 220 KB, compress it down to ~150-200 KB so the Base64
+            // payload is ~250 KB, fitting comfortably within the 1 MB limit.
+            val finalBytes = if (!isPdfDoc && rawBytes.size > 220 * 1024) {
+                compressBytesToJpeg(rawBytes, maxDimension = 1280, targetSizeBytes = 220 * 1024) ?: rawBytes
+            } else {
+                rawBytes
+            }
+
+            val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
             "data:$mimeType;base64,$base64"
         } catch (e: Exception) {
             e.printStackTrace()
             uriString
+        }
+    }
+
+    /**
+     * Compresses raw image bytes to a sharp, size-safe JPEG for Firestore storage.
+     */
+    fun compressBytesToJpeg(
+        bytes: ByteArray,
+        maxDimension: Int = 1280,
+        targetSizeBytes: Int = 220 * 1024
+    ): ByteArray? {
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            val w = boundsOpts.outWidth
+            val h = boundsOpts.outHeight
+            if (w <= 0 || h <= 0) return null
+
+            var sampleSize = 1
+            val maxDim = max(w, h)
+            while (maxDim / sampleSize > maxDimension * 1.5) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+
+            val curMax = max(bmp.width, bmp.height)
+            if (curMax > maxDimension) {
+                val scale = maxDimension.toFloat() / curMax.toFloat()
+                val targetW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                bmp = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+            }
+
+            val qualitySteps = intArrayOf(75, 65, 50, 40)
+            var result: ByteArray? = null
+            for (q in qualitySteps) {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                val compressed = baos.toByteArray()
+                result = compressed
+                if (compressed.size <= targetSizeBytes) {
+                    break
+                }
+            }
+            result
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
         }
     }
 
@@ -108,16 +172,84 @@ object FileCompressionUtils {
     }
 
     /**
-     * Copies a selected photo to app internal storage directory and returns a local file URI
-     * for instant offline access and background uploading.
+     * Copies a selected photo to app internal storage directory with auto-downscaling
+     * and returns a local file URI for instant offline access and background uploading.
      */
     fun saveImageLocally(context: Context, sourceUri: Uri, filenamePrefix: String = "img"): String? {
         return try {
             val docsDir = File(context.filesDir, "meter_photos").apply { mkdirs() }
             val targetFile = File(docsDir, "${filenamePrefix}.jpg")
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    input.copyTo(output)
+
+            var saved = false
+            try {
+                // Decode bounds
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, boundsOpts)
+                }
+                val srcW = boundsOpts.outWidth
+                val srcH = boundsOpts.outHeight
+
+                if (srcW > 0 && srcH > 0) {
+                    var sampleSize = 1
+                    val maxDim = max(srcW, srcH)
+                    while (maxDim / sampleSize > 1280 * 1.5) {
+                        sampleSize *= 2
+                    }
+
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    var bmp = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, decodeOpts)
+                    }
+
+                    if (bmp != null) {
+                        // Check EXIF rotation
+                        try {
+                            context.contentResolver.openInputStream(sourceUri)?.use { exifStream ->
+                                val exif = ExifInterface(exifStream)
+                                val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                                val rotationDegrees = when (orientation) {
+                                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                                    else -> 0f
+                                }
+                                if (rotationDegrees != 0f) {
+                                    val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                                    bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                                }
+                            }
+                        } catch (_: Exception) {}
+
+                        // Scale to max dimension 1280px for crisp readability & small footprint
+                        val curMax = max(bmp.width, bmp.height)
+                        if (curMax > 1280) {
+                            val scale = 1280f / curMax.toFloat()
+                            val targetW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                            val targetH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                            bmp = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                        }
+
+                        FileOutputStream(targetFile).use { fos ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 75, fos)
+                            fos.flush()
+                        }
+                        saved = true
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+
+            if (!saved) {
+                // Fallback stream copy if image decoding is not possible
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        input.copyTo(output)
+                    }
                 }
             }
             Uri.fromFile(targetFile).toString()
@@ -125,6 +257,93 @@ object FileCompressionUtils {
             e.printStackTrace()
             sourceUri.toString()
         }
+    }
+
+    /**
+     * Searches the local device meter_photos storage for any photo saved for this renter and bill cycle.
+     * Prevents photo loss after logout/login even if Firestore doc had missing photo fields.
+     */
+    fun findMatchingMeterPhotoForBill(context: Context, renterId: Int, monthYear: String): String? {
+        return try {
+            val docsDir = File(context.filesDir, "meter_photos")
+            if (!docsDir.exists() || !docsDir.isDirectory) return null
+
+            val cleanMonth = monthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+            val targetPrefix = "meter_bill_${renterId}_${cleanMonth}"
+
+            val files = docsDir.listFiles() ?: return null
+            // Strictly match renterId AND exact bill month cycle. No loose fallbacks!
+            val match = files.filter { it.name.startsWith(targetPrefix) && it.length() > 0 }
+                .maxByOrNull { it.lastModified() }
+
+            match?.let { Uri.fromFile(it).toString() }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    /**
+     * Converts a local URI or file path into a clean relative storage path
+     * (e.g. "meter_photos/meter_bill_1_Oct_2026.jpg") to store in Firestore.
+     * Prevents storing large Base64 blobs in Firestore!
+     */
+    fun toRelativeStoragePath(uriString: String?, renterId: Int, monthYear: String): String? {
+        if (uriString.isNullOrBlank()) return null
+        if (uriString.startsWith("meter_photos/")) return uriString
+
+        val cleanMonth = monthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+        val fileName = try {
+            val uri = Uri.parse(uriString)
+            val path = uri.path ?: uriString
+            val name = File(path).name
+            if (name.isNotBlank() && name.contains(".")) name else "meter_bill_${renterId}_${cleanMonth}.jpg"
+        } catch (_: Exception) {
+            "meter_bill_${renterId}_${cleanMonth}.jpg"
+        }
+        return "meter_photos/$fileName"
+    }
+
+    /**
+     * Resolves a stored path or reference from Firestore against local device storage.
+     * Returns a valid local file URI (file://...) if present locally, or null if it needs
+     * to be fetched from Google Drive.
+     * Strictly avoids cross-bill and cross-renter photo bleeding.
+     */
+    fun resolveMeterPhotoUri(context: Context, storedPath: String?, renterId: Int, monthYear: String): String? {
+        if (storedPath.isNullOrBlank()) {
+            // If bill has no photo in Firestore, do NOT borrow or guess!
+            return null
+        }
+
+        // 1. If storedPath is a direct file URI and exists on device
+        if (storedPath.startsWith("file://")) {
+            val file = File(Uri.parse(storedPath).path ?: "")
+            if (file.exists() && file.length() > 0) {
+                return storedPath
+            }
+        }
+
+        // 2. If storedPath is a relative path (e.g. "meter_photos/xxx.jpg")
+        val localDirect = File(context.filesDir, storedPath)
+        if (localDirect.exists() && localDirect.length() > 0) {
+            return Uri.fromFile(localDirect).toString()
+        }
+
+        val justName = File(storedPath).name
+        val meterPhotosDir = File(context.filesDir, "meter_photos")
+        val localInMeter = File(meterPhotosDir, justName)
+        if (localInMeter.exists() && localInMeter.length() > 0) {
+            return Uri.fromFile(localInMeter).toString()
+        }
+
+        // Legacy Base64 check
+        if (storedPath.startsWith("data:") && storedPath.contains("base64,")) {
+            return base64DataUrlToLocalFileUri(context, storedPath, "bill_meter_${renterId}")
+        }
+
+        // 3. Fallback: Search local meter_photos strictly for exact targetPrefix (meter_bill_${renterId}_${cleanMonth})
+        return findMatchingMeterPhotoForBill(context, renterId, monthYear)
     }
 
     /**

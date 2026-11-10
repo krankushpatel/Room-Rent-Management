@@ -69,6 +69,9 @@ interface RentDao {
     @Query("SELECT * FROM bills WHERE renterId = :renterId ORDER BY createdDate DESC LIMIT 1")
     suspend fun getLatestBillForRenter(renterId: Int): BillEntity?
 
+    @Query("SELECT * FROM bills WHERE id = :billId LIMIT 1")
+    suspend fun getBillById(billId: Int): BillEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBill(bill: BillEntity): Long
 

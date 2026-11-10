@@ -23,6 +23,8 @@ class RentRepository(private val rentDao: RentDao) {
     fun getBillsForRenter(renterId: Int): Flow<List<BillEntity>> = rentDao.getBillsForRenter(renterId)
     suspend fun getBillsForRenterList(renterId: Int): List<BillEntity> = rentDao.getBillsForRenterList(renterId)
     suspend fun getAllBillsList(): List<BillEntity> = rentDao.getAllBillsList()
+    suspend fun getBillById(billId: Int): BillEntity? = rentDao.getBillById(billId)
+    suspend fun updateBill(bill: BillEntity) = rentDao.updateBill(bill)
     fun getPaymentsForRenter(renterId: Int): Flow<List<PaymentLogEntity>> = rentDao.getPaymentsForRenter(renterId)
     suspend fun getLatestPayment(): PaymentLogEntity? = rentDao.getLatestPayment()
 

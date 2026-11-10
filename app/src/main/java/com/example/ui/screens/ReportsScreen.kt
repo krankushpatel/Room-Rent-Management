@@ -23,11 +23,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.model.BillEntity
 import com.example.data.model.ExpenseEntity
 import com.example.data.model.PaymentLogEntity
@@ -57,6 +59,7 @@ fun ReportsScreen(
 
     // Active sub-tab: 0 = "Monthly P&L / Net Profit", 1 = "Electricity Audit", 2 = "Payment Activity"
     var selectedSection by remember { mutableIntStateOf(0) }
+    var viewingMeterPhotoBill by remember { mutableStateOf<BillEntity?>(null) }
 
     // Generate month-year options (e.g. Current Month, previous 5 months, and "All Time")
     val monthOptions = remember(bills, expenses, recentPayments) {
@@ -855,6 +858,29 @@ fun ReportsScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (bill.status == "PAID") Color(0xFF16A34A) else Color(0xFFDC2626)
                                             )
+                                            if (!bill.meterPhotoUri.isNullOrBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = Color(0xFFFEF3C7),
+                                                    modifier = Modifier
+                                                        .padding(top = 4.dp)
+                                                        .clickable { viewingMeterPhotoBill = bill }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text("📷", fontSize = 10.sp)
+                                                        Text(
+                                                            text = if (isHindi) "फोटो" else "Photo",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF92400E)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -947,6 +973,106 @@ fun ReportsScreen(
                     }
                 }
             }
+        }
+
+        // Full Meter Photo Preview Dialog (Google Drive Proof)
+        if (viewingMeterPhotoBill != null) {
+            val previewBill = viewingMeterPhotoBill!!
+            AlertDialog(
+                onDismissRequest = { viewingMeterPhotoBill = null },
+                confirmButton = {
+                    Button(
+                        onClick = { viewingMeterPhotoBill = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(if (isHindi) "बंद करें" else "Close", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = if (isHindi) "सब-मीटर रीडिंग फोटो" else "Sub-meter Reading Photo",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "${previewBill.renterName} (${previewBill.roomNumber}) • ${previewBill.billMonthYear}",
+                            fontSize = 12.sp,
+                            color = colors.textMuted
+                        )
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            color = Color.Black
+                        ) {
+                            AsyncImage(
+                                model = previewBill.meterPhotoUri,
+                                contentDescription = "Meter Reading Full Photo",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+
+                        if (previewBill.currentElectricityMeter > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "रीडिंग विवरण:" else "Reading Details:",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = "${previewBill.previousElectricityMeter} ➔ ${previewBill.currentElectricityMeter} (${previewBill.electricityUnits} ${if (isHindi) "यूनिट" else "units"})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFDCFCE7),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(text = "☁️", fontSize = 14.sp)
+                                Text(
+                                    text = if (isHindi) "यह फोटो आपके व्यक्तिगत गूगल ड्राइव (SmartRentManager/Meter_Readings) में सुरक्षित है।" else "This photo is safely saved in your Google Drive (SmartRentManager/Meter_Readings).",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF15803D),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            )
         }
     }
 }
