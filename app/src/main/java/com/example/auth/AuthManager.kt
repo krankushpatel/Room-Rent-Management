@@ -5,9 +5,11 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import android.app.Activity
+import android.util.Log
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.GoogleAuthProvider
@@ -133,18 +135,19 @@ class AuthManager private constructor(context: Context? = null) {
             }
 
             val credentialManager = CredentialManager.create(context)
+            val activity = context as? Activity
 
-            val googleIdOption: GetGoogleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(resolvedClientId)
-                .setAutoSelectEnabled(false)
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = resolvedClientId).build()
+
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
                 .build()
 
-            val request: GetCredentialRequest = GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
-                .build()
-
-            val result = credentialManager.getCredential(context, request)
+            val result = if (activity != null) {
+                credentialManager.getCredential(activity, request)
+            } else {
+                credentialManager.getCredential(context, request)
+            }
             val credential = result.credential
 
             val googleIdTokenCredential = when (credential) {
