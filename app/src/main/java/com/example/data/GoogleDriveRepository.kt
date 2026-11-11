@@ -635,7 +635,16 @@ class GoogleDriveRepository(private val context: Context) {
 
             val cleanName = renterName.replace("\\s+".toRegex(), "_")
             val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
-            val fileName = "${cleanRoom}_${cleanName}_${docType}_${System.currentTimeMillis()}.$extension"
+            val baseName = "${cleanRoom}_${cleanName}_${docType}"
+
+            // Prevent duplicate uploads: If file already exists in Drive folder, return existing ID!
+            val existingId = searchFileInFolder(token, targetFolder, baseName)
+            if (!existingId.isNullOrBlank()) {
+                Log.i(TAG, "File '$baseName' already exists on Google Drive (ID: $existingId). Skipping duplicate upload.")
+                return@withContext existingId
+            }
+
+            val fileName = "${baseName}_${System.currentTimeMillis()}.$extension"
 
             // Read file bytes
             val fileBytes = if (localUriString.startsWith("file://") || localUriString.startsWith("/")) {

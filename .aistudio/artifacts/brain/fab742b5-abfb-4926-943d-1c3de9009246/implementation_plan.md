@@ -84,6 +84,9 @@ Elevate **Room Rent Manager** with three powerful workflow automation and analyt
 - **Complete Multi-Account Isolation**:
   - `signOut()` wipes all local cached meter photos and synced documents from internal storage.
   - `resetDriveSession()` resets all Google Drive OAuth tokens, folder IDs, and permission states to prevent cross-account leakage when switching Gmail accounts.
+- **Drive Deduplication & Auto-Reupload Prevention**:
+  - `uploadRenterDocumentToDrive` performs a pre-flight Drive search for `${cleanRoom}_${cleanName}_${docType}` and skips uploading if the file already exists on Drive.
+  - In `RenterHistoryDialog`, viewing or restoring a photo from Drive sets `dynamicPhotoUri` locally for display without triggering any upload back to Google Drive.
 - **Automatic Google Drive Deletion on Renter Removal**:
   - When a renter or past tenant is deleted, `deleteAllRenterFilesFromDrive` automatically queries Google Drive and deletes all of their tenant documents and meter reading photos. Local caches for that renter are also purged.
 

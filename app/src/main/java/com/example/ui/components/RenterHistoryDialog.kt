@@ -2022,10 +2022,7 @@ fun RenterHistoryDialog(
                 )
                 if (!restored.isNullOrBlank()) {
                     dynamicPhotoUri = restored
-                    onUpdateBillMeterPhoto(bill.id, restored)
                 }
-            } else if (bill.meterPhotoUri != dynamicPhotoUri && dynamicPhotoUri != null) {
-                onUpdateBillMeterPhoto(bill.id, dynamicPhotoUri!!)
             }
         }
 
