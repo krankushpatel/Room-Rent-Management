@@ -76,7 +76,7 @@ fun AddBillDialog(
 ) {
     val isHindi = selectedLanguage == "HI"
     val calendar = Calendar.getInstance()
-    val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+    val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
     val currentMonthYear = monthYearFormat.format(calendar.time)
 
     var selectedRenter by remember {
@@ -94,15 +94,10 @@ fun AddBillDialog(
     var billMonthYear by remember { mutableStateOf(RentBillingUtils.getNextBillMonthYear(selectedRenter, bills)) }
     var rentAmountText by remember { mutableStateOf(selectedRenter?.monthlyRent?.let { "%.0f".format(it) } ?: "") }
 
-    // Latest Electricity Meter lookup from existing bills or renter profile
+    // Latest Electricity Meter lookup from existing bills (sorted chronologically) or renter profile
     val latestMeterForSelectedRenter = remember(selectedRenter, bills) {
         val renter = selectedRenter ?: return@remember 0.0
-        val renterBillsWithMeter = bills.filter { it.renterId == renter.id && it.currentElectricityMeter > 0 }
-        if (renterBillsWithMeter.isNotEmpty()) {
-            renterBillsWithMeter.maxByOrNull { it.id }?.currentElectricityMeter ?: renter.initialElectricityMeter
-        } else {
-            renter.initialElectricityMeter
-        }
+        RentBillingUtils.getLatestMeterReading(renter, bills)
     }
 
     // Electricity Meter

@@ -1,0 +1,441 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Account profile and role metadata for an Owner or Renter.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "RENTER"],
+          "description": "Registered account role."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["EN", "HI"],
+          "description": "Preferred UI language."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email address."
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Property owner display name."
+        },
+        "ownerPhoto": {
+          "type": "string",
+          "description": "Owner photo URL or compressed data URI."
+        },
+        "ownerPhotoUrl": {
+          "type": "string",
+          "description": "Legacy owner photo URL field."
+        },
+        "ownerPhone": {
+          "type": "string",
+          "description": "Owner contact number."
+        },
+        "propertyCode": {
+          "type": "string",
+          "description": "Owner unique 8-character property code."
+        },
+        "upiId": {
+          "type": "string",
+          "description": "Owner UPI VPA for rent payments."
+        },
+        "renterName": {
+          "type": "string",
+          "description": "Renter display name."
+        },
+        "renterPhone": {
+          "type": "string",
+          "description": "Renter phone number."
+        },
+        "renterPhoto": {
+          "type": "string",
+          "description": "Renter avatar key or compressed photo data URI."
+        },
+        "activeJoinRequestId": {
+          "type": "string",
+          "description": "Pointer to current join request ID."
+        },
+        "activeJoinRequestOwnerUid": {
+          "type": "string",
+          "description": "Pointer to target owner UID for active join request."
+        },
+        "registeredAt": {
+          "type": "number",
+          "description": "Account role registration epoch ms."
+        },
+        "lastUpdated": {
+          "type": "number",
+          "description": "Last profile update epoch ms."
+        }
+      }
+    },
+    "PropertyCode": {
+      "title": "PropertyCode",
+      "description": "Unique 8-character property lookup registry with safe owner preview fields.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of owning landlord (empty when released)."
+        },
+        "releasedByUid": {
+          "type": "string",
+          "description": "UID of previous owner who deactivated this code."
+        },
+        "propertyCode": {
+          "type": "string",
+          "description": "Formatted property code (e.g. 4829-XKMP)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this property code is currently active."
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Owner display name cached for unlinked renter code lookup."
+        },
+        "upiId": {
+          "type": "string",
+          "description": "Owner UPI ID cached for property preview."
+        },
+        "ownerPhone": {
+          "type": "string",
+          "description": "Owner contact phone cached for property preview."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last updated epoch ms."
+        },
+        "deactivatedAt": {
+          "type": "number",
+          "description": "Deactivation epoch ms when released."
+        }
+      },
+      "required": ["ownerUid", "propertyCode", "active"]
+    },
+    "RenterLink": {
+      "title": "RenterLink",
+      "description": "Canonical relational link connecting a signed-in renter UID to an owner UID and renterId.",
+      "type": "object",
+      "properties": {
+        "renterUid": {
+          "type": "string",
+          "description": "Firebase UID of linked renter."
+        },
+        "renterEmail": {
+          "type": "string",
+          "description": "Email address of linked renter."
+        },
+        "renterName": {
+          "type": "string",
+          "description": "Display name of linked renter."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of property owner."
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Owner display name."
+        },
+        "renterId": {
+          "type": "integer",
+          "description": "Room/Renter numeric ID under the owner."
+        },
+        "roomNumber": {
+          "type": "string",
+          "description": "Assigned room number."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "VACATED", "UNLINKED"],
+          "description": "Link status."
+        },
+        "linkedAt": {
+          "type": "number",
+          "description": "Epoch ms when link was approved."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Epoch ms when link was last updated."
+        }
+      },
+      "required": ["renterUid", "ownerUid", "renterId", "status"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Rental unit owned by a landlord.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "roomNumber": { "type": "string" },
+        "floor": { "type": "string" },
+        "defaultMonthlyRent": { "type": "number" },
+        "defaultWaterBill": { "type": "number" },
+        "electricityUnitRate": { "type": "number" },
+        "isOccupied": { "type": "boolean" }
+      },
+      "required": ["id", "roomNumber", "defaultMonthlyRent", "isOccupied"]
+    },
+    "Renter": {
+      "title": "Renter",
+      "description": "Tenant lease, KYC, cycle, and balance record owned by a landlord.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "fullName": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "emergencyContact": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "meterPhotoUri": { "type": "string" },
+        "roomId": { "type": "integer" },
+        "roomNumber": { "type": "string" },
+        "monthlyRent": { "type": "number" },
+        "moveInDate": { "type": "string" },
+        "totalSecurityAgreed": { "type": "number" },
+        "securityPaid": { "type": "number" },
+        "securityPaidDate": { "type": "string" },
+        "securityPromiseDate": { "type": "string" },
+        "initialElectricityMeter": { "type": "number" },
+        "electricityUnitRate": { "type": "number" },
+        "fixedWaterCharge": { "type": "number" },
+        "rentCycleType": { "type": "string" },
+        "isUtilitiesEnabled": { "type": "boolean" },
+        "tenantCategory": { "type": "string" },
+        "familyAadharNumber": { "type": "string" },
+        "familyAadharPhotoUri": { "type": "string" },
+        "familyAadharBackPhotoUri": { "type": "string" },
+        "villageStreet": { "type": "string" },
+        "postOffice": { "type": "string" },
+        "policeStation": { "type": "string" },
+        "district": { "type": "string" },
+        "stateName": { "type": "string" },
+        "pincode": { "type": "string" },
+        "roommatesInfo": { "type": "string" },
+        "totalFamilyMembers": { "type": "integer" },
+        "currentDueBalance": { "type": "number" },
+        "status": { "type": "string" },
+        "linkedRenterUid": { "type": "string" },
+        "linkedRenterEmail": { "type": "string" },
+        "linkStatus": { "type": "string" },
+        "plannedLeaveDate": { "type": "string" },
+        "kycUpdatedAt": { "type": "number" }
+      },
+      "required": ["id", "fullName", "mobileNumber", "roomNumber", "monthlyRent", "currentDueBalance", "status"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Monthly rent and utility bill for a renter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "renterId": { "type": "integer" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "billMonthYear": { "type": "string" },
+        "rentAmount": { "type": "number" },
+        "previousElectricityMeter": { "type": "number" },
+        "currentElectricityMeter": { "type": "number" },
+        "electricityUnits": { "type": "number" },
+        "electricityCost": { "type": "number" },
+        "waterCharge": { "type": "number" },
+        "otherCharge": { "type": "number" },
+        "otherNote": { "type": "string" },
+        "totalBillAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "createdDate": { "type": "number" },
+        "dueDate": { "type": "string" },
+        "billingPeriod": { "type": "string" },
+        "previousDueAmount": { "type": "number" },
+        "advanceAdjusted": { "type": "number" },
+        "billType": { "type": "string" },
+        "meterPhotoUri": { "type": "string" },
+        "generatedBy": { "type": "string" },
+        "submissionId": { "type": "string" }
+      },
+      "required": ["id", "renterId", "renterName", "roomNumber", "billMonthYear", "totalBillAmount", "paidAmount", "status"]
+    },
+    "PaymentLog": {
+      "title": "PaymentLog",
+      "description": "Structured text payment transaction log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "renterId": { "type": "integer" },
+        "renterUid": { "type": "string" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "amountPaid": { "type": "number" },
+        "paymentMode": { "type": "string" },
+        "paymentDate": { "type": "number" },
+        "paymentDateFormatted": { "type": "string" },
+        "billId": { "type": "integer" },
+        "remarks": { "type": "string" },
+        "transactionRef": { "type": "string" },
+        "paidBy": { "type": "string" },
+        "billMonthYear": { "type": "string" },
+        "billingPeriod": { "type": "string" }
+      },
+      "required": ["id", "renterId", "renterName", "roomNumber", "amountPaid", "paymentMode", "paymentDate"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Owner property maintenance or utility expense.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "amount": { "type": "number" },
+        "category": { "type": "string" },
+        "notes": { "type": "string" },
+        "dateMs": { "type": "number" },
+        "dateFormatted": { "type": "string" }
+      },
+      "required": ["id", "amount", "category", "dateMs"]
+    },
+    "PastRenter": {
+      "title": "PastRenter",
+      "description": "Archived record of a former tenant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "roomNumber": { "type": "string" },
+        "name": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "aadharNumber": { "type": "string" },
+        "address": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "endedDateMs": { "type": "number" },
+        "totalRentIncludingElectricity": { "type": "number" }
+      },
+      "required": ["id", "roomNumber", "name", "endedDateMs"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Tenant application to join a property owner.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "propertyCode": { "type": "string" },
+        "renterUid": { "type": "string" },
+        "renterName": { "type": "string" },
+        "renterEmail": { "type": "string" },
+        "renterPhone": { "type": "string" },
+        "requestedRoom": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "reviewedAt": { "type": "number" },
+        "linkedRenterId": { "type": "integer" },
+        "assignedRoom": { "type": "string" },
+        "emergencyContact": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "tenantCategory": { "type": "string" },
+        "totalFamilyMembers": { "type": "integer" },
+        "roommatesInfo": { "type": "string" },
+        "familyAadharNumber": { "type": "string" },
+        "familyAadharPhotoUri": { "type": "string" },
+        "familyAadharBackPhotoUri": { "type": "string" },
+        "villageStreet": { "type": "string" },
+        "postOffice": { "type": "string" },
+        "policeStation": { "type": "string" },
+        "district": { "type": "string" },
+        "stateName": { "type": "string" },
+        "pincode": { "type": "string" },
+        "moveInDate": { "type": "string" },
+        "rentCycleType": { "type": "string" },
+        "totalSecurityAgreed": { "type": "number" },
+        "securityPaid": { "type": "number" },
+        "securityPaidDate": { "type": "string" },
+        "securityPromiseDate": { "type": "string" },
+        "initialElectricityMeter": { "type": "number" },
+        "meterPhotoUri": { "type": "string" }
+      },
+      "required": ["requestId", "ownerUid", "renterUid", "renterName", "status", "createdAt"]
+    },
+    "MeterSubmission": {
+      "title": "MeterSubmission",
+      "description": "Renter-submitted electricity meter reading for owner approval and bill generation.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "renterUid": { "type": "string" },
+        "renterId": { "type": "integer" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "billMonthYear": { "type": "string" },
+        "previousReading": { "type": "number" },
+        "currentReading": { "type": "number" },
+        "unitRate": { "type": "number" },
+        "fixedWaterCharge": { "type": "number" },
+        "monthlyRent": { "type": "number" },
+        "calculatedElectricityCost": { "type": "number" },
+        "estimatedTotal": { "type": "number" },
+        "billType": { "type": "string" },
+        "billingPeriod": { "type": "string" },
+        "note": { "type": "string" },
+        "meterPhotoBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSING", "APPROVED", "REJECTED"] },
+        "rejectionReason": { "type": "string" },
+        "approvedBillId": { "type": "integer" },
+        "processingStartedAt": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "reviewedAt": { "type": "number" }
+      },
+      "required": ["submissionId", "ownerUid", "renterUid", "renterId", "billMonthYear", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profile, role, UPI ID, and active join-request pointer."
+    },
+    "/property_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/PropertyCode" },
+      "description": "Unique 8-character property code directory with cached owner preview fields."
+    },
+    "/renter_links/{renterUid}": {
+      "schema": { "$ref": "#/entities/RenterLink" },
+      "description": "Canonical pointer binding each linked renter UID to ownerUid and renterId."
+    },
+    "/users/{userId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Rooms managed by owner userId."
+    },
+    "/users/{userId}/renters/{renterId}": {
+      "schema": { "$ref": "#/entities/Renter" },
+      "description": "Renters managed by owner userId."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Monthly bills issued under owner userId."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentLog" },
+      "description": "Payment transaction logs under owner userId."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Expenses recorded by owner userId."
+    },
+    "/users/{userId}/past_renters/{pastId}": {
+      "schema": { "$ref": "#/entities/PastRenter" },
+      "description": "Archived past renters under owner userId."
+    },
+    "/users/{userId}/join_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending and reviewed renter join applications sent to owner userId."
+    },
+    "/users/{userId}/meter_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/MeterSubmission" },
+      "description": "Renter electricity meter submissions awaiting owner verification."
+    }
+  }
+}

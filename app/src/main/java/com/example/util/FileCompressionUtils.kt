@@ -10,6 +10,7 @@ import android.media.ExifInterface
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -28,7 +29,11 @@ object FileCompressionUtils {
      * for direct, 100% free storage inside Cloud Firestore.
      * Guarantees that images are compressed to stay safely under Firestore's 1MB document limit.
      */
-    fun uriToBase64DataUrl(context: Context?, uriString: String?): String? {
+    fun uriToBase64DataUrl(
+        context: Context?,
+        uriString: String?,
+        maxPdfBytes: Int = MAX_FILE_SIZE_BYTES
+    ): String? {
         if (uriString.isNullOrBlank() || context == null) return uriString
         if (uriString.startsWith("data:") || uriString.startsWith("http://") || uriString.startsWith("https://")) {
             return uriString
@@ -47,6 +52,14 @@ object FileCompressionUtils {
 
             if (rawBytes == null || rawBytes.isEmpty()) return uriString
 
+            if (isPdfDoc && rawBytes.size > maxPdfBytes) {
+                android.util.Log.w(
+                    "FileCompressionUtils",
+                    "PDF exceeds ${maxPdfBytes / 1024} KB limit (${rawBytes.size / 1024} KB); skipping Base64 encode"
+                )
+                return null
+            }
+
             val mimeType = if (isPdfDoc) "application/pdf" else "image/jpeg"
 
             // Cloud Firestore has a hard limit of 1,048,576 bytes (1 MB) per document.
@@ -63,6 +76,83 @@ object FileCompressionUtils {
         } catch (e: Exception) {
             e.printStackTrace()
             uriString
+        }
+    }
+
+    /**
+     * Compact encoder for multi-attachment Firestore documents (e.g. Renter KYC with Profile + Aadhaar Front + Back).
+     * Guarantees each image stays within [targetSizeBytes] so the combined Firestore document never hits the 1 MiB limit,
+     * and preserves EXIF orientation when compressing local image URIs.
+     */
+    fun uriToCompactBase64DataUrl(
+        context: Context?,
+        uriString: String?,
+        maxDimension: Int = 1080,
+        targetSizeBytes: Int = 120 * 1024,
+        maxPdfBytes: Int = 300 * 1024
+    ): String? {
+        if (uriString.isNullOrBlank() || context == null) return uriString
+        if (uriString.startsWith("http://") || uriString.startsWith("https://")) {
+            return uriString
+        }
+        if (uriString.startsWith("data:")) {
+            if (uriString.startsWith("data:application/pdf", ignoreCase = true)) {
+                return uriString
+            }
+            val payload = uriString.substringAfter("base64,", "")
+            if (payload.length <= (targetSizeBytes * 1.45).toInt()) {
+                return uriString
+            }
+            return try {
+                val decoded = Base64.decode(payload, Base64.DEFAULT)
+                val shrunk = compressBytesToJpeg(decoded, maxDimension = maxDimension, targetSizeBytes = targetSizeBytes)
+                if (shrunk != null && shrunk.size < decoded.size) {
+                    "data:image/jpeg;base64,${Base64.encodeToString(shrunk, Base64.NO_WRAP)}"
+                } else {
+                    uriString
+                }
+            } catch (_: Exception) {
+                uriString
+            }
+        }
+
+        return try {
+            val uri = Uri.parse(uriString)
+            val isPdfDoc = isPdf(context, uriString)
+            val rawBytes = if (uri.scheme == "file" && uri.path != null) {
+                val file = File(uri.path!!)
+                if (!file.exists()) return null
+                FileInputStream(file).use { it.readBytes() }
+            } else if (uri.scheme == null && File(uriString).exists()) {
+                File(uriString).inputStream().use { it.readBytes() }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+
+            if (rawBytes == null || rawBytes.isEmpty()) return null
+
+            if (isPdfDoc) {
+                if (rawBytes.size > maxPdfBytes) {
+                    throw IllegalArgumentException(
+                        "PDF file is ${rawBytes.size / 1024} KB (max ${maxPdfBytes / 1024} KB for cloud KYC sync)."
+                    )
+                }
+                val base64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                return "data:application/pdf;base64,$base64"
+            }
+
+            val finalBytes = if (rawBytes.size > targetSizeBytes) {
+                compressBytesToJpeg(rawBytes, maxDimension = maxDimension, targetSizeBytes = targetSizeBytes) ?: rawBytes
+            } else {
+                rawBytes
+            }
+            val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+            "data:image/jpeg;base64,$base64"
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
         }
     }
 
@@ -93,12 +183,39 @@ object FileCompressionUtils {
             }
             var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
 
+            // Correct EXIF orientation before scaling/encoding
+            try {
+                val exif = ExifInterface(ByteArrayInputStream(bytes))
+                val orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+                val rotationDegrees = when (orientation) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+                if (rotationDegrees != 0f) {
+                    val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                    val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                    if (rotated != bmp) {
+                        bmp.recycle()
+                        bmp = rotated
+                    }
+                }
+            } catch (_: Exception) {}
+
             val curMax = max(bmp.width, bmp.height)
             if (curMax > maxDimension) {
                 val scale = maxDimension.toFloat() / curMax.toFloat()
                 val targetW = (bmp.width * scale).toInt().coerceAtLeast(1)
                 val targetH = (bmp.height * scale).toInt().coerceAtLeast(1)
-                bmp = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                if (scaled != bmp) {
+                    bmp.recycle()
+                    bmp = scaled
+                }
             }
 
             val qualitySteps = intArrayOf(75, 65, 50, 40)
@@ -112,6 +229,33 @@ object FileCompressionUtils {
                     break
                 }
             }
+
+            // If still over targetSizeBytes after quality=40, progressively downscale dimensions
+            var resizeAttempt = 0
+            while ((result?.size ?: 0) > targetSizeBytes && resizeAttempt < 4 && max(bmp.width, bmp.height) > 320) {
+                resizeAttempt++
+                val nextW = (bmp.width * 0.75f).toInt().coerceAtLeast(1)
+                val nextH = (bmp.height * 0.75f).toInt().coerceAtLeast(1)
+                val smaller = Bitmap.createScaledBitmap(bmp, nextW, nextH, true)
+                if (smaller != bmp) {
+                    bmp.recycle()
+                    bmp = smaller
+                }
+                for (q in intArrayOf(55, 45, 35)) {
+                    val baos = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                    val compressed = baos.toByteArray()
+                    val currentBest = result
+                    if (currentBest == null || compressed.size < currentBest.size) {
+                        result = compressed
+                    }
+                    if (compressed.size <= targetSizeBytes) {
+                        result = compressed
+                        break
+                    }
+                }
+            }
+            bmp.recycle()
             result
         } catch (e: Exception) {
             e.printStackTrace()
@@ -461,16 +605,21 @@ object FileCompressionUtils {
     }
 
     /**
-     * Verifies if a PDF is under 500 KB and saves a local copy in app cache
+     * Verifies if a PDF is under [maxBytes] (default 500 KB) and saves a local copy in app cache.
      */
-    suspend fun processPdfUnder500Kb(context: Context, sourceUri: Uri): Result<Pair<Uri, Long>> = withContext(Dispatchers.IO) {
+    suspend fun processPdfUnderMaxKb(
+        context: Context,
+        sourceUri: Uri,
+        maxBytes: Int = MAX_FILE_SIZE_BYTES
+    ): Result<Pair<Uri, Long>> = withContext(Dispatchers.IO) {
         try {
             val size = getFileSizeInBytes(context, sourceUri)
             val sizeKb = size / 1024
+            val maxKb = maxBytes / 1024
 
-            if (size > MAX_FILE_SIZE_BYTES) {
+            if (size > maxBytes) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("PDF size is ${sizeKb} KB. Maximum allowed size is 500 KB.")
+                    IllegalArgumentException("PDF size is ${sizeKb} KB. Maximum allowed size is ${maxKb} KB.")
                 )
             }
 
@@ -482,11 +631,11 @@ object FileCompressionUtils {
             } ?: return@withContext Result.failure(Exception("Failed to read selected PDF file"))
 
             val finalSize = outFile.length()
-            if (finalSize > MAX_FILE_SIZE_BYTES) {
+            if (finalSize > maxBytes) {
                 outFile.delete()
                 val finalKb = finalSize / 1024
                 return@withContext Result.failure(
-                    IllegalArgumentException("PDF size is ${finalKb} KB. Maximum allowed size is 500 KB.")
+                    IllegalArgumentException("PDF size is ${finalKb} KB. Maximum allowed size is ${maxKb} KB.")
                 )
             }
             Result.success(Pair(Uri.fromFile(outFile), finalSize))
@@ -494,6 +643,9 @@ object FileCompressionUtils {
             Result.failure(e)
         }
     }
+
+    suspend fun processPdfUnder500Kb(context: Context, sourceUri: Uri): Result<Pair<Uri, Long>> =
+        processPdfUnderMaxKb(context, sourceUri, MAX_FILE_SIZE_BYTES)
 
     /**
      * Compresses any image (Bitmap/Uri) to be strictly UNDER 500 KB (targeting ~300-420 KB)

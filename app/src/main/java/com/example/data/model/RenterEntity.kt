@@ -37,5 +37,9 @@ data class RenterEntity(
     val roommatesInfo: String? = null, // JSON/String format for bachelor roommates
     val totalFamilyMembers: Int = 1,
     val currentDueBalance: Double = 0.0, // Positive = Due (Red), 0 = Settled (Green), Negative = Advance
-    val status: String = "ACTIVE" // "ACTIVE", "LEFT"
+    val status: String = "ACTIVE", // "ACTIVE", "LEFT"
+    val linkedRenterUid: String? = null,
+    val linkedRenterEmail: String? = null,
+    val linkStatus: String = "UNLINKED", // "UNLINKED", "ACTIVE", "VACATED"
+    val plannedLeaveDate: String? = null
 )

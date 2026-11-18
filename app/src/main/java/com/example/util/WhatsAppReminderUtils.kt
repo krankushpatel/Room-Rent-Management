@@ -25,18 +25,22 @@ object WhatsAppReminderUtils {
 
     /**
      * Constructs a valid standard UPI payment deep link.
+     * Optional [txnRef] (`tr=`) helps UPI apps return structured transaction status and reference.
      */
     fun createUpiPaymentLink(
         upiId: String,
         landlordName: String,
         amount: Double,
-        roomNumber: String
+        roomNumber: String,
+        txnRef: String = ""
     ): String {
         if (upiId.isBlank() || amount <= 0) return ""
         val payeeName = Uri.encode(landlordName.ifBlank { "Landlord" })
         val note = Uri.encode("Rent Due Rm $roomNumber")
         val amountStr = "%.2f".format(amount)
-        return "upi://pay?pa=$upiId&pn=$payeeName&am=$amountStr&cu=INR&tn=$note"
+        val base = "upi://pay?pa=$upiId&pn=$payeeName&am=$amountStr&cu=INR&tn=$note"
+        val cleanRef = txnRef.trim()
+        return if (cleanRef.isNotBlank()) "$base&tr=${Uri.encode(cleanRef)}" else base
     }
 
     /**

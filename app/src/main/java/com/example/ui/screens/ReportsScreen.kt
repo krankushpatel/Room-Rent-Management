@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -29,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.data.model.BillEntity
 import com.example.data.model.ExpenseEntity
@@ -36,6 +39,7 @@ import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
 import com.example.ui.theme.*
+import com.example.util.ReceiptPdfGenerator
 import com.example.viewmodel.LedgerOverviewState
 import java.text.SimpleDateFormat
 import java.util.*
@@ -49,17 +53,20 @@ fun ReportsScreen(
     expenses: List<ExpenseEntity> = emptyList(),
     renters: List<RenterEntity> = emptyList(),
     rooms: List<RoomEntity> = emptyList(),
+    landlordName: String = "Property Owner",
     selectedLanguage: String = "EN",
     onExportClick: () -> Unit = {},
-    onAddExpenseClick: () -> Unit = {}
+    onAddExpenseClick: () -> Unit = {},
+    onDeleteExpenseClick: (ExpenseEntity) -> Unit = {}
 ) {
     val isHindi = selectedLanguage == "HI"
     val colors = AppTheme.colors
     val context = LocalContext.current
 
-    // Active sub-tab: 0 = "Monthly P&L / Net Profit", 1 = "Electricity Audit", 2 = "Payment Activity"
+    // Active sub-tab: 0 = "Net Profit (P&L)", 1 = "Electricity Audit", 2 = "Payment Logs", 3 = "Expenses"
     var selectedSection by remember { mutableIntStateOf(0) }
     var viewingMeterPhotoBill by remember { mutableStateOf<BillEntity?>(null) }
+    var selectedPaymentForDetails by remember { mutableStateOf<PaymentLogEntity?>(null) }
 
     // Generate month-year options (e.g. Current Month, previous 5 months, and "All Time")
     val monthOptions = remember(bills, expenses, recentPayments) {
@@ -112,16 +119,19 @@ fun ReportsScreen(
     }
 
     // 1. INFLOW CALCULATIONS (आवक)
-    // Rent collections (from actual payment logs)
-    val rentCollectionFromPayments = monthPayments.sumOf { it.amountPaid }
-    // Electricity collected from bills
+    // Actual payments received (already includes rent + electricity + water + other billed charges; exclude refunds)
+    val receiptPayments = remember(monthPayments) {
+        monthPayments.filter { !it.paymentMode.equals("REFUND", ignoreCase = true) }
+    }
+    val rentCollectionFromPayments = receiptPayments.sumOf { it.amountPaid }
+    // Billed component breakdown (memo for audit — never added twice to totalInflow!)
     val electricityCollected = monthBills.sumOf { it.electricityCost }
     val electricityUnitsTenant = monthBills.sumOf { it.electricityUnits }
     val waterChargesCollected = monthBills.sumOf { it.waterCharge }
     val otherChargesCollected = monthBills.sumOf { it.otherCharge }
-    
-    // Total Revenue collected in this period
-    val totalInflow = rentCollectionFromPayments + waterChargesCollected + otherChargesCollected
+
+    // Total Revenue actually collected in this period
+    val totalInflow = rentCollectionFromPayments
 
     // 2. OUTFLOW CALCULATIONS (खर्च)
     // Main meter electricity bill paid to govt
@@ -149,8 +159,8 @@ fun ReportsScreen(
 
     val annualPayments = remember(recentPayments, currentYear) {
         recentPayments.filter { p ->
-            val cal = Calendar.getInstance().apply { timeInMillis = p.paymentDate }
-            cal.get(Calendar.YEAR) == currentYear
+            !p.paymentMode.equals("REFUND", ignoreCase = true) &&
+                Calendar.getInstance().apply { timeInMillis = p.paymentDate }.get(Calendar.YEAR) == currentYear
         }
     }
     val annualRentCollected = annualPayments.sumOf { it.amountPaid }
@@ -186,9 +196,11 @@ fun ReportsScreen(
             append("📅 Period: $periodText\n")
             append("━━━━━━━━━━━━━━━━━━━━\n")
             append("💰 *TOTAL INFLOW (कुल आवक): ₹${"%,.0f".format(totalInflow)}*\n")
-            append(" • Rent Collected: ₹${"%,.0f".format(rentCollectionFromPayments)}\n")
-            append(" • Sub-meter Electricity: ₹${"%,.0f".format(electricityCollected)} (${electricityUnitsTenant.toInt()} Units)\n")
-            if (waterChargesCollected > 0) append(" • Water/Amenities: ₹${"%,.0f".format(waterChargesCollected)}\n")
+            append(" • Payments Received (Rent + Bills): ₹${"%,.0f".format(rentCollectionFromPayments)} (${receiptPayments.size} receipts)\n")
+            append(" • Billed Sub-meter Electricity (Memo): ₹${"%,.0f".format(electricityCollected)} (${electricityUnitsTenant.toInt()} Units)\n")
+            if (waterChargesCollected + otherChargesCollected > 0) {
+                append(" • Billed Water/Other (Memo): ₹${"%,.0f".format(waterChargesCollected + otherChargesCollected)}\n")
+            }
             append("\n💸 *TOTAL EXPENSES (कुल खर्च): ₹${"%,.0f".format(totalOutflow)}*\n")
             append(" • Govt Main Meter Bill: ₹${"%,.0f".format(govtElectricityBillPaid)}\n")
             append(" • Maintenance/Repairs: ₹${"%,.0f".format(totalMaintenanceExpenses)}\n")
@@ -287,57 +299,61 @@ fun ReportsScreen(
                         }
                     }
 
-                    // Month Selector Chips
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 8.dp)
-                    ) {
-                        items(monthOptions) { monthKey ->
-                            val isSelected = selectedMonthYear == monthKey
-                            val label = if (monthKey == "ALL_TIME") {
-                                if (isHindi) "पूरा समय (All Time)" else "All Time"
-                            } else {
-                                monthKey
-                            }
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedMonthYear = monthKey },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFF8AAAF4),
-                                    selectedLabelColor = Color(0xFF0F172A),
-                                    containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
-                                    labelColor = if (isSelected) Color(0xFF0F172A) else colors.textPrimary
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
+                    // Month Selector Chips (hidden automatically on Expenses tab so its own search/category filters show cleanly)
+                    if (selectedSection != 3) {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            items(monthOptions) { monthKey ->
+                                val isSelected = selectedMonthYear == monthKey
+                                val label = if (monthKey == "ALL_TIME") {
+                                    if (isHindi) "पूरा समय (All Time)" else "All Time"
+                                } else {
+                                    monthKey
+                                }
+                                FilterChip(
                                     selected = isSelected,
-                                    borderColor = if (isSelected) Color(0xFF8AAAF4) else colors.border
-                                ),
-                                shape = RoundedCornerShape(16.dp)
-                            )
+                                    onClick = { selectedMonthYear = monthKey },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF8AAAF4),
+                                        selectedLabelColor = Color(0xFF0F172A),
+                                        containerColor = if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE),
+                                        labelColor = if (isSelected) Color(0xFF0F172A) else colors.textPrimary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = if (isSelected) Color(0xFF8AAAF4) else colors.border
+                                    ),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Sub-tab Navigation: [1. Net Profit P&L] [2. Electricity Audit] [3. Activity Log]
-                    TabRow(
+                    // Sub-tab Navigation: [1. Net Profit P&L] [2. Electricity Audit] [3. Payment Logs] [4. Expenses]
+                    ScrollableTabRow(
                         selectedTabIndex = selectedSection,
                         containerColor = colors.surfaceCard,
                         contentColor = AccentBlue,
+                        edgePadding = 12.dp,
                         divider = { HorizontalDivider(color = colors.border) }
                     ) {
                         Tab(
                             selected = selectedSection == 0,
                             onClick = { selectedSection = 0 },
+                            modifier = Modifier.testTag("reports_tab_pnl"),
                             text = {
                                 Text(
                                     text = if (isHindi) "शुद्ध मुनाफा (P&L)" else "Net Profit (P&L)",
@@ -349,9 +365,10 @@ fun ReportsScreen(
                         Tab(
                             selected = selectedSection == 1,
                             onClick = { selectedSection = 1 },
+                            modifier = Modifier.testTag("reports_tab_electricity"),
                             text = {
                                 Text(
-                                    text = if (isHindi) "बिजली हिसाब (Power)" else "Electricity Audit",
+                                    text = if (isHindi) "बिजली हिसाब" else "Electricity Audit",
                                     fontSize = 13.sp,
                                     fontWeight = if (selectedSection == 1) FontWeight.Bold else FontWeight.Medium
                                 )
@@ -360,11 +377,24 @@ fun ReportsScreen(
                         Tab(
                             selected = selectedSection == 2,
                             onClick = { selectedSection = 2 },
+                            modifier = Modifier.testTag("reports_tab_logs"),
                             text = {
                                 Text(
-                                    text = if (isHindi) "रसीद लॉग (Logs)" else "Payment Logs",
+                                    text = if (isHindi) "रसीद लॉग" else "Payment Logs",
                                     fontSize = 13.sp,
                                     fontWeight = if (selectedSection == 2) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                        Tab(
+                            selected = selectedSection == 3,
+                            onClick = { selectedSection = 3 },
+                            modifier = Modifier.testTag("reports_tab_expenses"),
+                            text = {
+                                Text(
+                                    text = if (isHindi) "प्रॉपर्टी खर्चे" else "Expenses",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedSection == 3) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
                         )
@@ -373,12 +403,20 @@ fun ReportsScreen(
             }
 
             // Body Content based on Tab
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                when (selectedSection) {
+            if (selectedSection == 3) {
+                ExpensesScreen(
+                    expenses = expenses,
+                    selectedLanguage = selectedLanguage,
+                    onAddExpenseClick = onAddExpenseClick,
+                    onDeleteExpenseClick = onDeleteExpenseClick
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    when (selectedSection) {
                     // TAB 0: MONTHLY NET PROFIT (P&L STATEMENT)
                     0 -> {
                         // Grand Hero Card: Net Cash Profit
@@ -440,22 +478,25 @@ fun ReportsScreen(
                                     }
 
                                     BreakdownRow(
-                                        title = if (isHindi) "किराया कलेक्शन (Rent Received)" else "Rent Collected",
+                                        title = if (isHindi) "कुल प्राप्त भुगतान (किराया + बिल)" else "Total Payments Received (Rent + Bills)",
                                         amount = rentCollectionFromPayments,
                                         positive = true,
-                                        badge = "${monthPayments.size} Payments"
+                                        badge = "${receiptPayments.size} Payments"
                                     )
                                     BreakdownRow(
-                                        title = if (isHindi) "किरायेदारों से बिजली वसूली (Sub-meters)" else "Tenant Electricity Recovered",
+                                        title = if (isHindi) "बिल में बिजली शुल्क (Sub-meter Memo)" else "Tenant Electricity Billed (Memo)",
                                         amount = electricityCollected,
                                         positive = true,
-                                        badge = "${electricityUnitsTenant.toInt()} Units"
+                                        isMemo = true,
+                                        badge = if (isHindi) "${electricityUnitsTenant.toInt()} यूनिट • भुगतान में शामिल" else "${electricityUnitsTenant.toInt()} Units • Included in bill payments"
                                     )
-                                    if (waterChargesCollected > 0) {
+                                    if (waterChargesCollected + otherChargesCollected > 0) {
                                         BreakdownRow(
-                                            title = if (isHindi) "पानी व अन्य शुल्क (Water/Other)" else "Water & Other Charges",
+                                            title = if (isHindi) "बिल में पानी व अन्य शुल्क (Memo)" else "Water & Other Billed (Memo)",
                                             amount = waterChargesCollected + otherChargesCollected,
-                                            positive = true
+                                            positive = true,
+                                            isMemo = true,
+                                            badge = if (isHindi) "भुगतान में शामिल (अतिरिक्त नहीं)" else "Included in bill payments"
                                         )
                                     }
 
@@ -916,12 +957,18 @@ fun ReportsScreen(
                             }
                         } else {
                             items(monthPayments.take(20), key = { it.id }) { payment ->
+                                val linkedBill = payment.billId?.let { bid -> bills.find { it.id == bid } }
+                                val displayMonth = payment.billMonthYear.ifBlank { linkedBill?.billMonthYear ?: "" }
+                                val isRenterAppPaid = payment.paidBy.equals("RENTER_APP", ignoreCase = true)
                                 Card(
+                                    onClick = { selectedPaymentForDetails = payment },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                                     border = BorderStroke(1.dp, colors.border),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("report_payment_card_${payment.id}")
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -930,18 +977,45 @@ fun ReportsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text(
-                                                text = "${payment.renterName} (${payment.roomNumber})",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                color = colors.textPrimary
-                                            )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${payment.renterName} (${payment.roomNumber})",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = colors.textPrimary
+                                                )
+                                                if (isRenterAppPaid) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = Color(0xFFDCFCE7)
+                                                    ) {
+                                                        Text(
+                                                            text = if (isHindi) "रेंटर ऐप" else "Renter App",
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFF15803D),
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Text(
                                                 text = "Paid via ${payment.paymentMode} on ${payment.paymentDateFormatted}",
                                                 fontSize = 11.sp,
                                                 color = colors.textMuted
                                             )
+                                            if (displayMonth.isNotBlank()) {
+                                                Text(
+                                                    text = if (isHindi) "महीना: $displayMonth" else "Bill Month: $displayMonth",
+                                                    fontSize = 11.sp,
+                                                    color = Color(0xFF1E40AF),
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                             if (payment.transactionRef.isNotBlank()) {
                                                 Text(
                                                     text = "UTR / Ref: ${payment.transactionRef}",
@@ -958,6 +1032,13 @@ fun ReportsScreen(
                                                     fontWeight = FontWeight.Medium
                                                 )
                                             }
+                                            Text(
+                                                text = if (isHindi) "पूरा विवरण देखें ›" else "Tap for full receipt details ›",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AccentBlue,
+                                                modifier = Modifier.padding(top = 3.dp)
+                                            )
                                         }
 
                                         Text(
@@ -972,6 +1053,7 @@ fun ReportsScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1074,6 +1156,342 @@ fun ReportsScreen(
                 }
             )
         }
+
+        // Complete Text Payment Receipt Details Dialog (Owner View — Strictly Text)
+        if (selectedPaymentForDetails != null) {
+            val payment = selectedPaymentForDetails!!
+            val linkedBill = payment.billId?.let { bid -> bills.find { it.id == bid } }
+            val matchedRenter = renters.find { it.id == payment.renterId }
+            val resolvedMonth = payment.billMonthYear.ifBlank { linkedBill?.billMonthYear ?: "" }
+            val resolvedPeriod = payment.billingPeriod.ifBlank { linkedBill?.billingPeriod ?: "" }
+            val isRenterAppPaid = payment.paidBy.equals("RENTER_APP", ignoreCase = true)
+
+            Dialog(onDismissRequest = { selectedPaymentForDetails = null }) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surfaceCard,
+                    border = BorderStroke(1.dp, colors.border),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isHindi) "भुगतान रसीद विवरण (Text Log)" else "Payment Receipt Details",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "${payment.renterName} • Room ${payment.roomNumber}",
+                                    fontSize = 12.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                            IconButton(onClick = { selectedPaymentForDetails = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textMuted)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Paid Hero Banner
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFDCFCE7),
+                            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isHindi) "प्राप्त राशि (Amount Paid)" else "Amount Received",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF166534)
+                                )
+                                Text(
+                                    text = "₹${"%,.0f".format(payment.amountPaid)}",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFF15803D)
+                                )
+                                Text(
+                                    text = "${payment.paymentMode} • ${payment.paymentDateFormatted}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF166534)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Transaction Text Summary Card
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                ReportTextDetailRow(
+                                    label = if (isHindi) "भुगतान स्रोत:" else "Paid Via:",
+                                    value = if (isRenterAppPaid) {
+                                        if (isHindi) "रेंटर ऐप (स्व-भुगतान)" else "Renter App (Self-Paid)"
+                                    } else {
+                                        if (isHindi) "ओनर द्वारा दर्ज" else "Owner Portal"
+                                    },
+                                    valueColor = if (isRenterAppPaid) Color(0xFF15803D) else colors.textPrimary
+                                )
+                                ReportTextDetailRow(
+                                    label = if (isHindi) "रसीद संख्या:" else "Receipt ID:",
+                                    value = "#PAY-${payment.id}"
+                                )
+                                if (resolvedMonth.isNotBlank()) {
+                                    ReportTextDetailRow(
+                                        label = if (isHindi) "बिलिंग महीना:" else "Bill Month:",
+                                        value = resolvedMonth
+                                    )
+                                }
+                                if (resolvedPeriod.isNotBlank()) {
+                                    ReportTextDetailRow(
+                                        label = if (isHindi) "बिलिंग अवधि:" else "Billing Period:",
+                                        value = resolvedPeriod
+                                    )
+                                }
+                                if (payment.transactionRef.isNotBlank()) {
+                                    ReportTextDetailRow(
+                                        label = "UTR / Ref:",
+                                        value = payment.transactionRef,
+                                        valueColor = Color(0xFF2563EB)
+                                    )
+                                }
+                                if (payment.remarks.isNotBlank()) {
+                                    ReportTextDetailRow(
+                                        label = if (isHindi) "टिप्पणी:" else "Remarks / Note:",
+                                        value = payment.remarks
+                                    )
+                                }
+                            }
+                        }
+
+                        // Linked Bill Itemized Text Summary
+                        if (linkedBill != null) {
+                            val remainingOnBill = (linkedBill.totalBillAmount - linkedBill.paidAmount).coerceAtLeast(0.0)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = if (isHindi) "बिल का पूरा ब्यौरा (Itemized Text Breakdown)" else "Linked Bill Itemized Breakdown",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFEFF6FF),
+                                border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (linkedBill.rentAmount > 0) {
+                                        ReportTextDetailRow(
+                                            label = if (isHindi) "मासिक कमरा किराया:" else "Monthly Room Rent:",
+                                            value = "₹${"%,.0f".format(linkedBill.rentAmount)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                    if (linkedBill.electricityUnits > 0 || linkedBill.electricityCost > 0) {
+                                        ReportTextDetailRow(
+                                            label = "Electricity (${"%.0f".format(linkedBill.previousElectricityMeter)}→${"%.0f".format(linkedBill.currentElectricityMeter)} = ${"%.1f".format(linkedBill.electricityUnits)} u):",
+                                            value = "₹${"%,.0f".format(linkedBill.electricityCost)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                    if (linkedBill.waterCharge > 0) {
+                                        ReportTextDetailRow(
+                                            label = if (isHindi) "पानी चार्ज:" else "Water Charge:",
+                                            value = "₹${"%,.0f".format(linkedBill.waterCharge)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                    if (linkedBill.otherCharge > 0) {
+                                        ReportTextDetailRow(
+                                            label = linkedBill.otherNote.ifBlank { if (isHindi) "अन्य शुल्क:" else "Other Charges:" },
+                                            value = "₹${"%,.0f".format(linkedBill.otherCharge)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                    if (linkedBill.previousDueAmount > 0) {
+                                        ReportTextDetailRow(
+                                            label = if (isHindi) "पिछला बकाया:" else "Previous Due Added:",
+                                            value = "₹${"%,.0f".format(linkedBill.previousDueAmount)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                    if (linkedBill.advanceAdjusted > 0) {
+                                        ReportTextDetailRow(
+                                            label = if (isHindi) "एडवांस समायोजन:" else "Advance Adjusted:",
+                                            value = "-₹${"%,.0f".format(linkedBill.advanceAdjusted)}",
+                                            labelColor = Color(0xFF1E40AF),
+                                            valueColor = Color(0xFF15803D)
+                                        )
+                                    }
+                                    HorizontalDivider(color = Color(0xFFBFDBFE))
+                                    ReportTextDetailRow(
+                                        label = if (isHindi) "बिल कुल राशि:" else "Bill Total Amount:",
+                                        value = "₹${"%,.0f".format(linkedBill.totalBillAmount)}",
+                                        labelColor = Color(0xFF1E3A8A),
+                                        valueColor = Color(0xFF1E3A8A)
+                                    )
+                                    ReportTextDetailRow(
+                                        label = if (isHindi) "बिल स्थिति:" else "Bill Status:",
+                                        value = if (linkedBill.status == "PAID" || remainingOnBill <= 0.0) {
+                                            if (isHindi) "✓ चुकता (PAID)" else "✓ Fully Cleared (PAID)"
+                                        } else {
+                                            if (isHindi) "आंशिक (बाकी: ₹${"%,.0f".format(remainingOnBill)})" else "Partial (Due: ₹${"%,.0f".format(remainingOnBill)})"
+                                        },
+                                        labelColor = Color(0xFF1E40AF),
+                                        valueColor = if (linkedBill.status == "PAID" || remainingOnBill <= 0.0) Color(0xFF15803D) else Color(0xFFB45309)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (matchedRenter != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "वर्तमान कुल बकाया:" else "Renter Current Due:",
+                                        fontSize = 12.sp,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = if (matchedRenter.currentDueBalance <= 0.0) {
+                                            if (isHindi) "✓ कोई बकाया नहीं" else "✓ No Dues"
+                                        } else {
+                                            "₹${"%,.0f".format(matchedRenter.currentDueBalance)}"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (matchedRenter.currentDueBalance <= 0.0) Color(0xFF15803D) else Color(0xFFDC2626)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val receiptData = ReceiptPdfGenerator.buildReceiptData(
+                                        payment = payment,
+                                        linkedBill = linkedBill,
+                                        renter = matchedRenter,
+                                        ownerName = landlordName.ifBlank { "Property Owner" }
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Rent Payment Receipt - ${payment.renterName}")
+                                        putExtra(Intent.EXTRA_TEXT, ReceiptPdfGenerator.buildReceiptShareText(receiptData))
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, if (isHindi) "रसीद शेयर करें" else "Share Text Receipt"))
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF16A34A)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isHindi) "टेक्स्ट शेयर" else "Share Text", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+
+                            Button(
+                                onClick = { selectedPaymentForDetails = null },
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Text(if (isHindi) "बंद करें" else "Close", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportTextDetailRow(
+    label: String,
+    value: String,
+    labelColor: Color = AppTheme.colors.textMuted,
+    valueColor: Color = AppTheme.colors.textPrimary
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = labelColor,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor
+        )
     }
 }
 
@@ -1411,6 +1829,7 @@ private fun BreakdownRow(
     amount: Double,
     positive: Boolean,
     badge: String? = null,
+    isMemo: Boolean = false,
     onAddClick: (() -> Unit)? = null
 ) {
     val colors = AppTheme.colors
@@ -1432,10 +1851,18 @@ private fun BreakdownRow(
             }
         } else {
             Text(
-                text = "${if (positive) "+" else "-"}₹${"%,.0f".format(Math.abs(amount))}",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (positive) Color(0xFF16A34A) else Color(0xFFDC2626)
+                text = if (isMemo) {
+                    "₹${"%,.0f".format(Math.abs(amount))}"
+                } else {
+                    "${if (positive) "+" else "-"}₹${"%,.0f".format(Math.abs(amount))}"
+                },
+                fontSize = if (isMemo) 13.sp else 14.sp,
+                fontWeight = if (isMemo) FontWeight.SemiBold else FontWeight.Bold,
+                color = when {
+                    isMemo -> colors.textMuted
+                    positive -> Color(0xFF16A34A)
+                    else -> Color(0xFFDC2626)
+                }
             )
         }
     }

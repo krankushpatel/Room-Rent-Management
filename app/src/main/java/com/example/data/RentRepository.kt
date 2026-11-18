@@ -8,10 +8,27 @@ import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
 import kotlinx.coroutines.flow.Flow
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.*
 
+data class DeleteRenterResult(
+    val pastRenter: PastRenterEntity,
+    val updatedRoom: RoomEntity?
+)
+
 class RentRepository(private val rentDao: RentDao) {
+
+    private val idRandom = SecureRandom()
+
+    private suspend fun allocateUniqueId(exists: suspend (Int) -> Boolean): Int {
+        repeat(24) {
+            val candidate = 100_000_000 + idRandom.nextInt(1_900_000_000)
+            if (!exists(candidate)) return candidate
+        }
+        return ((System.currentTimeMillis() % 1_800_000_000L).toInt() + 100_000_000)
+            .coerceAtLeast(100_000_000)
+    }
 
     val allRooms: Flow<List<RoomEntity>> = rentDao.getAllRooms()
     val allRenters: Flow<List<RenterEntity>> = rentDao.getAllRenters()
@@ -24,25 +41,41 @@ class RentRepository(private val rentDao: RentDao) {
     suspend fun getBillsForRenterList(renterId: Int): List<BillEntity> = rentDao.getBillsForRenterList(renterId)
     suspend fun getAllBillsList(): List<BillEntity> = rentDao.getAllBillsList()
     suspend fun getBillById(billId: Int): BillEntity? = rentDao.getBillById(billId)
+    suspend fun getBillBySubmissionId(submissionId: String): BillEntity? = rentDao.getBillBySubmissionId(submissionId)
     suspend fun updateBill(bill: BillEntity) = rentDao.updateBill(bill)
     fun getPaymentsForRenter(renterId: Int): Flow<List<PaymentLogEntity>> = rentDao.getPaymentsForRenter(renterId)
     suspend fun getLatestPayment(): PaymentLogEntity? = rentDao.getLatestPayment()
 
     suspend fun getRenterById(renterId: Int): RenterEntity? = rentDao.getRenterById(renterId)
+    suspend fun getRoomById(roomId: Int): RoomEntity? = rentDao.getRoomById(roomId)
     suspend fun getRoomByNumber(roomNumber: String): RoomEntity? = rentDao.getRoomByNumber(roomNumber)
-    suspend fun insertRoom(room: RoomEntity) = rentDao.insertRoom(room)
+    suspend fun insertRoom(room: RoomEntity): Long {
+        val assigned = if (room.id <= 0) {
+            room.copy(id = allocateUniqueId { rentDao.roomExists(it) })
+        } else {
+            room
+        }
+        return rentDao.insertRoom(assigned)
+    }
     suspend fun updateRoom(room: RoomEntity) = rentDao.updateRoom(room)
     suspend fun deleteRoom(room: RoomEntity) = rentDao.deleteRoom(room)
 
     suspend fun addRenter(renter: RenterEntity): Long {
-        val renterId = rentDao.insertRenter(renter)
-        val finalRenterId = renterId.toInt()
+        val finalRenterId = if (renter.id <= 0) {
+            allocateUniqueId { rentDao.renterExists(it) }
+        } else {
+            renter.id
+        }
+        val renterToInsert = renter.copy(id = finalRenterId)
+        rentDao.insertRenter(renterToInsert)
 
         // If initial security was paid upon adding renter, log initial receipt
         if (renter.securityPaid > 0) {
-            val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+            val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
             val dateStr = renter.securityPaidDate.ifBlank { dateFormat.format(Date()) }
+            val secPayId = allocateUniqueId { rentDao.paymentExists(it) }
             val paymentLog = PaymentLogEntity(
+                id = secPayId,
                 renterId = finalRenterId,
                 renterName = renter.fullName,
                 roomNumber = renter.roomNumber,
@@ -56,28 +89,44 @@ class RentRepository(private val rentDao: RentDao) {
             rentDao.insertPayment(paymentLog)
         }
 
-        if (renter.roomNumber.isNotBlank()) {
-            val room = rentDao.getRoomByNumber(renter.roomNumber)
+        if (renter.roomNumber.isNotBlank() || renter.roomId != null) {
+            val trimmedRoomNum = renter.roomNumber.trim()
+            val room = (renter.roomId?.let { rentDao.getRoomById(it) })
+                ?: rentDao.getRoomByNumber(trimmedRoomNum)
             if (room != null) {
                 rentDao.updateRoom(room.copy(isOccupied = true))
-            } else {
-                rentDao.insertRoom(
+                if (renter.roomId != room.id || renter.roomNumber != room.roomNumber) {
+                    rentDao.updateRenter(
+                        renterToInsert.copy(
+                            roomId = room.id,
+                            roomNumber = room.roomNumber
+                        )
+                    )
+                }
+            } else if (trimmedRoomNum.isNotEmpty()) {
+                val newRoomId = insertRoom(
                     RoomEntity(
-                        roomNumber = renter.roomNumber,
+                        roomNumber = trimmedRoomNum,
                         isOccupied = true,
                         defaultMonthlyRent = renter.monthlyRent,
                         defaultWaterBill = renter.fixedWaterCharge,
                         electricityUnitRate = renter.electricityUnitRate
                     )
                 )
+                rentDao.updateRenter(
+                    renterToInsert.copy(
+                        roomId = newRoomId.toInt(),
+                        roomNumber = trimmedRoomNum
+                    )
+                )
             }
         }
-        return renterId
+        return finalRenterId.toLong()
     }
 
     suspend fun updateRenter(renter: RenterEntity) = rentDao.updateRenter(renter)
 
-    suspend fun deleteRenter(renter: RenterEntity) {
+    suspend fun deleteRenter(renter: RenterEntity): DeleteRenterResult {
         // Save to PastRenterEntity before purging
         val bills = rentDao.getBillsForRenterList(renter.id)
         val totalBillAmount = bills.sumOf { it.totalBillAmount }
@@ -99,9 +148,11 @@ class RentRepository(private val rentDao: RentDao) {
             "N/A"
         }
 
-        val endDateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val endDateStr = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date())
+        val pastRenterId = allocateUniqueId { rentDao.pastRenterExists(it) }
 
         val pastRenter = PastRenterEntity(
+            id = pastRenterId,
             roomNumber = renter.roomNumber,
             name = renter.fullName,
             mobileNumber = renter.mobileNumber,
@@ -118,6 +169,7 @@ class RentRepository(private val rentDao: RentDao) {
         rentDao.deleteRenter(renter)
         rentDao.deleteBillsForRenter(renter.id)
         rentDao.deletePaymentsForRenter(renter.id)
+        var updatedRoomResult: RoomEntity? = null
         if (renter.roomNumber.isNotBlank()) {
             val room = rentDao.getRoomByNumber(renter.roomNumber)
             val remainingActiveRenters = rentDao.getAllRentersList()
@@ -126,8 +178,11 @@ class RentRepository(private val rentDao: RentDao) {
                 if (room != null) {
                     val updatedRoom = room.copy(isOccupied = false)
                     rentDao.updateRoom(updatedRoom)
+                    updatedRoomResult = updatedRoom
                 } else {
+                    val newRoomId = allocateUniqueId { rentDao.roomExists(it) }
                     val newVacantRoom = RoomEntity(
+                        id = newRoomId,
                         roomNumber = renter.roomNumber,
                         isOccupied = false,
                         defaultMonthlyRent = renter.monthlyRent,
@@ -135,9 +190,16 @@ class RentRepository(private val rentDao: RentDao) {
                         electricityUnitRate = renter.electricityUnitRate
                     )
                     rentDao.insertRoom(newVacantRoom)
+                    updatedRoomResult = newVacantRoom
                 }
+            } else {
+                updatedRoomResult = room
             }
         }
+        return DeleteRenterResult(
+            pastRenter = pastRenter,
+            updatedRoom = updatedRoomResult
+        )
     }
 
     suspend fun deletePastRenter(pastRenter: PastRenterEntity) {
@@ -149,12 +211,14 @@ class RentRepository(private val rentDao: RentDao) {
         refundAmount: Double,
         deductionAmount: Double,
         remarks: String
-    ) {
-        val renter = rentDao.getRenterById(renterId) ?: return
-        val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    ): PaymentLogEntity? {
+        val renter = rentDao.getRenterById(renterId) ?: return null
+        val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
         val dateStr = dateFormat.format(Date())
+        val paymentId = allocateUniqueId { rentDao.paymentExists(it) }
 
         val paymentLog = PaymentLogEntity(
+            id = paymentId,
             renterId = renter.id,
             renterName = renter.fullName,
             roomNumber = renter.roomNumber,
@@ -162,11 +226,13 @@ class RentRepository(private val rentDao: RentDao) {
             paymentMode = "REFUND",
             paymentDate = System.currentTimeMillis(),
             paymentDateFormatted = dateStr,
+            billId = null,
             remarks = "Security Deposit Refunded (Deduction: ₹${"%.0f".format(deductionAmount)}). $remarks".trim()
         )
         rentDao.insertPayment(paymentLog)
 
         rentDao.updateRenter(renter.copy(securityPaid = 0.0))
+        return paymentLog
     }
 
     suspend fun recordPayment(
@@ -177,9 +243,10 @@ class RentRepository(private val rentDao: RentDao) {
         paymentDateMs: Long = System.currentTimeMillis(),
         paymentCategory: String = "RENT", // "ADVANCE" or "RENT"
         transactionRef: String = ""
-    ) {
-        val renter = rentDao.getRenterById(renterId) ?: return
-        val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    ): List<PaymentLogEntity> {
+        val renter = rentDao.getRenterById(renterId) ?: return emptyList()
+        val createdPayments = mutableListOf<PaymentLogEntity>()
+        val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
         val dateStr = dateFormat.format(Date(paymentDateMs))
 
         val isSecurityCategory = paymentCategory.equals("ADVANCE", ignoreCase = true) ||
@@ -195,8 +262,16 @@ class RentRepository(private val rentDao: RentDao) {
             val updatedSecurityPaid = renter.securityPaid + secAllocation
             val newPromiseDate = if (updatedSecurityPaid >= renter.totalSecurityAgreed) null else renter.securityPromiseDate
 
-            val defaultNote = if (remarks.isNotBlank()) remarks else "Advance / Security Deposit Received"
+            val trimmedRemarks = remarks.trim()
+            val defaultNote = when {
+                trimmedRemarks.isBlank() -> "Advance / Security Deposit Received"
+                trimmedRemarks.contains("Security", ignoreCase = true) ||
+                    trimmedRemarks.contains("डिपॉजिट", ignoreCase = true) -> trimmedRemarks
+                else -> "Security Deposit: $trimmedRemarks"
+            }
+            val secPayId = allocateUniqueId { rentDao.paymentExists(it) }
             val secPaymentLog = PaymentLogEntity(
+                id = secPayId,
                 renterId = renter.id,
                 renterName = renter.fullName,
                 roomNumber = renter.roomNumber,
@@ -209,6 +284,7 @@ class RentRepository(private val rentDao: RentDao) {
                 transactionRef = transactionRef.trim()
             )
             rentDao.insertPayment(secPaymentLog)
+            createdPayments.add(secPaymentLog)
 
             val renterWithUpdatedSecurity = renter.copy(
                 securityPaid = updatedSecurityPaid,
@@ -219,7 +295,7 @@ class RentRepository(private val rentDao: RentDao) {
 
             // If there's surplus after paying security, allocate surplus to bills / rent balance
             if (surplus > 0.0) {
-                allocateBillPayment(
+                val surplusLog = allocateBillPayment(
                     renter = renterWithUpdatedSecurity,
                     amount = surplus,
                     paymentMode = paymentMode,
@@ -229,10 +305,11 @@ class RentRepository(private val rentDao: RentDao) {
                     remarks = "Surplus payment from advance (₹${"%,.0f".format(surplus)})",
                     transactionRef = transactionRef.trim()
                 )
+                createdPayments.add(surplusLog)
             }
         } else {
             // Rent / Utility / Advance Rent Payment
-            allocateBillPayment(
+            val rentLog = allocateBillPayment(
                 renter = renter,
                 amount = amount,
                 paymentMode = paymentMode,
@@ -242,7 +319,9 @@ class RentRepository(private val rentDao: RentDao) {
                 remarks = remarks,
                 transactionRef = transactionRef.trim()
             )
+            createdPayments.add(rentLog)
         }
+        return createdPayments
     }
 
     private suspend fun allocateBillPayment(
@@ -254,7 +333,7 @@ class RentRepository(private val rentDao: RentDao) {
         paymentCategory: String,
         remarks: String,
         transactionRef: String = ""
-    ) {
+    ): PaymentLogEntity {
         val renterId = renter.id
         val rawUnpaidBills = rentDao.getUnpaidBillsForRenter(renterId)
         val unpaidBills = when (paymentCategory.uppercase(Locale.ROOT)) {
@@ -273,7 +352,8 @@ class RentRepository(private val rentDao: RentDao) {
                     .thenBy { it.id }
             )
         }
-        val targetBillId = unpaidBills.firstOrNull()?.id ?: rentDao.getBillsForRenterList(renterId).maxByOrNull { it.id }?.id
+        val targetBill = unpaidBills.firstOrNull() ?: rentDao.getBillsForRenterList(renterId).maxByOrNull { it.id }
+        val targetBillId = targetBill?.id
 
         var unallocated = amount
         for (b in unpaidBills) {
@@ -293,7 +373,6 @@ class RentRepository(private val rentDao: RentDao) {
         // Recalculate currentDueBalance accurately
         val priorDue = renter.currentDueBalance.coerceAtLeast(0.0)
         val allRenterBills = rentDao.getBillsForRenterList(renterId)
-        val remainingUnpaidSum = allRenterBills.sumOf { (it.totalBillAmount - it.paidAmount).coerceAtLeast(0.0) }
 
         val newBalance = if (amount >= priorDue && priorDue > 0.0) {
             if (amount > priorDue) {
@@ -332,7 +411,9 @@ class RentRepository(private val rentDao: RentDao) {
             else -> defaultTitle
         }
 
+        val paymentId = allocateUniqueId { rentDao.paymentExists(it) }
         val paymentLog = PaymentLogEntity(
+            id = paymentId,
             renterId = renter.id,
             renterName = renter.fullName,
             roomNumber = renter.roomNumber,
@@ -342,14 +423,26 @@ class RentRepository(private val rentDao: RentDao) {
             paymentDateFormatted = dateStr,
             billId = targetBillId,
             remarks = finalRemarks,
-            transactionRef = transactionRef
+            transactionRef = transactionRef,
+            paidBy = "OWNER",
+            billMonthYear = targetBill?.billMonthYear.orEmpty(),
+            billingPeriod = targetBill?.billingPeriod.orEmpty()
         )
         rentDao.insertPayment(paymentLog)
 
         rentDao.updateRenter(renter.copy(currentDueBalance = newBalance))
+        return paymentLog
     }
 
     suspend fun generateBill(bill: BillEntity): Long {
+        val subId = bill.submissionId?.trim()
+        if (!subId.isNullOrEmpty()) {
+            val existingForSubmission = rentDao.getBillBySubmissionId(subId)
+            if (existingForSubmission != null) {
+                return existingForSubmission.id.toLong()
+            }
+        }
+
         val renter = rentDao.getRenterById(bill.renterId)
         val grossCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
         val availableAdvance = if (renter != null && renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
@@ -362,9 +455,15 @@ class RentRepository(private val rentDao: RentDao) {
         val isCoveredByAdvance = netPayable <= 0.0
         val billStatus = if (isCoveredByAdvance) "PAID" else (if (bill.status == "PAID") "PAID" else "UNPAID")
         val paidAmt = if (isCoveredByAdvance) 0.0 else (if (bill.status == "PAID") netPayable else bill.paidAmount)
+        val finalBillId = if (bill.id <= 0) {
+            allocateUniqueId { rentDao.billExists(it) }
+        } else {
+            bill.id
+        }
 
         // Ensure totalBillAmount stores strictly netPayable (current charges after advance)
         val finalBill = bill.copy(
+            id = finalBillId,
             advanceAdjusted = advanceToAdjust,
             totalBillAmount = netPayable,
             paidAmount = paidAmt,
@@ -398,7 +497,14 @@ class RentRepository(private val rentDao: RentDao) {
         return generatedId
     }
 
-    suspend fun addExpense(expense: ExpenseEntity): Long = rentDao.insertExpense(expense)
+    suspend fun addExpense(expense: ExpenseEntity): Long {
+        val assigned = if (expense.id <= 0) {
+            expense.copy(id = allocateUniqueId { rentDao.expenseExists(it) })
+        } else {
+            expense
+        }
+        return rentDao.insertExpense(assigned)
+    }
 
     suspend fun deleteExpense(expense: ExpenseEntity) = rentDao.deleteExpense(expense)
 

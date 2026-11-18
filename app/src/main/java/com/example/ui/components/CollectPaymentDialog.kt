@@ -105,7 +105,7 @@ fun CollectPaymentDialog(
     var remarks by remember { mutableStateOf("") }
     var transactionRef by remember { mutableStateOf("") }
 
-    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
     var paymentDateCal by remember { mutableStateOf(Calendar.getInstance()) }
     val paymentDateFormatted = remember(paymentDateCal) { dateFormat.format(paymentDateCal.time) }
 

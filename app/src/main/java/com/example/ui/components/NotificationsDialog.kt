@@ -84,7 +84,7 @@ fun calculateAppNotifications(
         val renterBills = bills.filter { it.renterId == renter.id }
         val unpaidBills = renterBills.filter { it.status == "UNPAID" || it.status == "PARTIAL" }
 
-        val pendingRentAmount = if (renterBills.isEmpty()) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+        val pendingRentAmount = renter.currentDueBalance.coerceAtLeast(0.0)
         val unpaidBillsSum = unpaidBills.sumOf { (it.totalBillAmount - it.paidAmount).coerceAtLeast(0.0) }
         val isCycleCompleted = RentBillingUtils.isMonthCycleCompleted(renter, bills)
 
@@ -118,23 +118,28 @@ fun calculateAppNotifications(
             val isFirstBill = renterBills.none { it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
             val periodResult = RentBillingUtils.calculateBillingPeriod(renter, nextMonthYear)
             val periodDates = "${periodResult.startDateFormatted} - ${periodResult.endDateFormatted}"
+            val daysOverdue = if (periodResult.endCalMillis > 0L) {
+                RentBillingUtils.calendarDaysBetween(periodResult.endCalMillis, System.currentTimeMillis())
+            } else 0
+            val overdueSuffixHi = if (daysOverdue >= 3) " • $daysOverdue दिन से बिल पेंडिंग!" else ""
+            val overdueSuffixEn = if (daysOverdue >= 3) " • Overdue by $daysOverdue days!" else ""
             val descHi = if (isFirstBill) {
-                "${namePrefixHi}1 महीना पूरा हो गया है ($periodDates), पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixHi}1 महीना पूरा हो गया है ($periodDates), पहला बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})$overdueSuffixHi"
             } else {
-                "${namePrefixHi}महीना पूरा हो गया है ($periodDates), नया बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixHi}महीना पूरा हो गया है ($periodDates), नया बिल जनरेट करें (किराया: ₹${renter.monthlyRent.toInt()})$overdueSuffixHi"
             }
             val descEn = if (isFirstBill) {
-                "${namePrefixEn}1 month completed ($periodDates), please generate first bill (Rent: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixEn}1 month completed ($periodDates), please generate first bill (Rent: ₹${renter.monthlyRent.toInt()})$overdueSuffixEn"
             } else {
-                "${namePrefixEn}Month completed ($periodDates), generate new bill (Rent: ₹${renter.monthlyRent.toInt()})"
+                "${namePrefixEn}Month completed ($periodDates), generate new bill (Rent: ₹${renter.monthlyRent.toInt()})$overdueSuffixEn"
             }
 
             list.add(
                 AppNotificationItem(
                     id = "cycle_done_${renter.id}",
                     type = NotificationType.MONTH_CYCLE_DUE,
-                    titleHi = "$roomHi$nameTagHi - महीना पूरा हुआ",
-                    titleEn = "$roomEn$nameTagEn - Month Completed",
+                    titleHi = if (daysOverdue >= 3) "$roomHi$nameTagHi - महीना पूरा (बिल बाकी)" else "$roomHi$nameTagHi - महीना पूरा हुआ",
+                    titleEn = if (daysOverdue >= 3) "$roomEn$nameTagEn - Month Overdue ($daysOverdue d)" else "$roomEn$nameTagEn - Month Completed",
                     descriptionHi = descHi,
                     descriptionEn = descEn,
                     amountDue = renter.monthlyRent,
@@ -205,6 +210,8 @@ fun NotificationsDialog(
     renters: List<RenterEntity>,
     bills: List<BillEntity>,
     selectedLanguage: String = "EN",
+    isSystemNotificationActive: Boolean = true,
+    onEnableSystemNotifications: () -> Unit = {},
     onDismiss: () -> Unit,
     onCollectPaymentForRenter: (RenterEntity) -> Unit,
     onAddBillForRenter: (RenterEntity) -> Unit = {}
@@ -287,6 +294,51 @@ fun NotificationsDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(color = colors.border)
                 Spacer(modifier = Modifier.height(12.dp))
+
+                if (!isSystemNotificationActive) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .clickable { onEnableSystemNotifications() }
+                            .testTag("enable_system_notifications_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "फ़ोन नोटिफिकेशन बंद हैं" else "Phone Notifications Are Off",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = if (selectedLanguage == "HI") "बाहरी अलर्ट पाने के लिए यहाँ टैप करके चालू करें" else "Tap here to enable status bar alerts",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
 
                 if (notificationsList.isEmpty()) {
                     // Empty state

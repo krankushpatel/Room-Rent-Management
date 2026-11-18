@@ -1,14 +1,20 @@
 package com.example.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -18,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
+import com.example.notifications.SystemNotificationHelper
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.*
@@ -25,7 +32,7 @@ import com.example.viewmodel.RentViewModel
 import kotlinx.coroutines.launch
 
 enum class NavigationTab {
-    DASHBOARD, RENTERS, BILLS, EXPENSES, REPORTS
+    DASHBOARD, RENTERS, BILLS, APPROVE, REPORTS
 }
 
 @Composable
@@ -35,6 +42,8 @@ fun MainAppScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val hasCompletedWelcome by viewModel.hasCompletedWelcome.collectAsStateWithLifecycle()
+    val isCheckingAccountRole by viewModel.isCheckingAccountRole.collectAsStateWithLifecycle()
+    val userRole by viewModel.userRole.collectAsStateWithLifecycle()
     val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
     val appThemeMode by viewModel.appThemeMode.collectAsStateWithLifecycle()
     val landlordName by viewModel.landlordName.collectAsStateWithLifecycle()
@@ -42,12 +51,93 @@ fun MainAppScreen(
     val landlordUpiId by viewModel.landlordUpiId.collectAsStateWithLifecycle()
     val isGoogleDriveEnabled by viewModel.isGoogleDriveSyncEnabled.collectAsStateWithLifecycle()
     val hasDrivePermission by viewModel.hasDrivePermission.collectAsStateWithLifecycle()
+    val ownerPropertyCode by viewModel.ownerPropertyCode.collectAsStateWithLifecycle()
+    val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
+    val dailyDueRemindersEnabled by viewModel.dailyDueRemindersEnabled.collectAsStateWithLifecycle()
+    val pendingNotificationTarget by viewModel.pendingNotificationTarget.collectAsStateWithLifecycle()
+    val pendingNotificationRenterId by viewModel.pendingNotificationRenterId.collectAsStateWithLifecycle()
 
     val colors = AppTheme.colors
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     val activity = context as? android.app.Activity
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    var hasSystemNotificationPermission by remember {
+        mutableStateOf(SystemNotificationHelper.hasSystemNotificationPermission(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasSystemNotificationPermission =
+                    SystemNotificationHelper.hasSystemNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        hasSystemNotificationPermission =
+            SystemNotificationHelper.hasSystemNotificationPermission(context)
+        if (hasSystemNotificationPermission) {
+            viewModel.refreshNotificationSchedule()
+        }
+    }
+
+    val requestOrOpenNotificationSettings: () -> Unit = {
+        val canAskRuntime = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            (!viewModel.hasAskedNotificationPermission() ||
+                (activity != null && androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                )))
+
+        if (canAskRuntime && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            viewModel.markNotificationPermissionAsked()
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            try {
+                val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                } else {
+                    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = android.net.Uri.fromParts("package", context.packageName, null)
+                    }
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(
+                    context,
+                    if (selectedLanguage == "HI") "फ़ोन सेटिंग्स से नोटिफिकेशन चालू करें" else "Enable notifications in phone Settings",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    LaunchedEffect(currentUser, hasCompletedWelcome, isCheckingAccountRole) {
+        if (currentUser != null && hasCompletedWelcome && !isCheckingAccountRole) {
+            viewModel.refreshNotificationSchedule()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                !hasSystemNotificationPermission &&
+                !viewModel.hasAskedNotificationPermission()
+            ) {
+                viewModel.markNotificationPermissionAsked()
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val driveAuthLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
@@ -57,11 +147,12 @@ fun MainAppScreen(
             scope.launch {
                 val ok = viewModel.googleDriveRepo.handleAuthorizationResult(intentData)
                 if (ok) {
+                    viewModel.setGoogleDriveSyncEnabled(true)
                     android.widget.Toast.makeText(context, "Google Drive Linked & Folder Ready!", android.widget.Toast.LENGTH_LONG).show()
                     viewModel.syncPendingMeterPhotosToDrive()
                 } else {
-                    android.widget.Toast.makeText(context, "Drive linked! Syncing...", android.widget.Toast.LENGTH_SHORT).show()
-                    viewModel.syncPendingMeterPhotosToDrive()
+                    viewModel.setGoogleDriveSyncEnabled(false)
+                    android.widget.Toast.makeText(context, "Google Drive authorization incomplete", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -77,6 +168,7 @@ fun MainAppScreen(
                         driveAuthLauncher.launch(request)
                     },
                     onSuccess = {
+                        viewModel.setGoogleDriveSyncEnabled(true)
                         android.widget.Toast.makeText(context, "Google Drive Linked & Folder Ready!", android.widget.Toast.LENGTH_SHORT).show()
                         viewModel.syncPendingMeterPhotosToDrive()
                     },
@@ -106,6 +198,10 @@ fun MainAppScreen(
     val payments by viewModel.allPayments.collectAsStateWithLifecycle()
     val expenses by viewModel.allExpenses.collectAsStateWithLifecycle()
     val pastTenants by viewModel.allPastRenters.collectAsStateWithLifecycle()
+    val pendingJoinRequests by viewModel.pendingJoinRequests.collectAsStateWithLifecycle()
+    val pendingMeterSubmissions by viewModel.pendingMeterSubmissions.collectAsStateWithLifecycle()
+    val processingMeterSubmissionIds by viewModel.processingMeterSubmissionIds.collectAsStateWithLifecycle()
+    val pendingApprovalCount by viewModel.pendingApprovalCount.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncStatus by viewModel.lastSyncStatus.collectAsStateWithLifecycle()
 
@@ -126,9 +222,34 @@ fun MainAppScreen(
     var selectedCollectRenter by remember { mutableStateOf<RenterEntity?>(null) }
     var renterToEdit by remember { mutableStateOf<RenterEntity?>(null) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showPropertyCodeDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountConfirmDialog by remember { mutableStateOf(false) }
+    val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
 
     val notificationCount = remember(renters, bills) {
         calculateAppNotifications(renters, bills).size
+    }
+
+    LaunchedEffect(pendingNotificationTarget, userRole, hasCompletedWelcome, isCheckingAccountRole) {
+        if (!hasCompletedWelcome || isCheckingAccountRole || userRole == "RENTER") return@LaunchedEffect
+        when (pendingNotificationTarget) {
+            SystemNotificationHelper.TARGET_OWNER_APPROVE -> {
+                selectedTab = NavigationTab.APPROVE
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_OWNER_RENTERS -> {
+                selectedTab = NavigationTab.RENTERS
+                pendingNotificationRenterId?.let { targetId ->
+                    selectedHistoryRenterId = targetId
+                }
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_OWNER_REMINDERS -> {
+                selectedTab = NavigationTab.DASHBOARD
+                showNotificationsDialog = true
+                viewModel.clearPendingNotificationTarget()
+            }
+        }
     }
 
     if (currentUser == null) {
@@ -136,11 +257,47 @@ fun MainAppScreen(
             onLoginSuccess = { },
             onContinueAsGuest = { }
         )
+    } else if (isCheckingAccountRole) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Slate900)
+                .systemBarsPadding()
+                .testTag("checking_account_role_screen"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = RentPaidGreen,
+                    strokeWidth = 3.5.dp,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text(
+                    text = if (selectedLanguage == "HI") "अकाउंट जांचा जा रहा है..." else "Verifying your account...",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
     } else if (!hasCompletedWelcome) {
         WelcomeScreen(
             selectedLanguage = selectedLanguage,
             onLanguageSelect = { viewModel.setLanguage(it) },
-            onContinueClick = { viewModel.completeWelcome() }
+            onContinueWithRole = { role ->
+                viewModel.completeWelcomeWithRole(if (role == AppRole.RENTER) "RENTER" else "OWNER")
+            }
+        )
+    } else if (userRole == "RENTER") {
+        RenterPortalScreen(
+            viewModel = viewModel,
+            hasSystemNotificationPermission = hasSystemNotificationPermission,
+            onRequestNotificationPermission = requestOrOpenNotificationSettings,
+            onOpenDeleteAccount = { showDeleteAccountConfirmDialog = true }
         )
     } else {
         ModalNavigationDrawer(
@@ -179,6 +336,18 @@ fun MainAppScreen(
                     onOpenPastTenants = {
                         scope.launch { drawerState.close() }
                         showPastTenantsDialog = true
+                    },
+                    ownerPropertyCode = ownerPropertyCode,
+                    onOpenPropertyCode = {
+                        scope.launch { drawerState.close() }
+                        if (ownerPropertyCode.isBlank()) {
+                            viewModel.ensureOwnerPropertyCode()
+                        }
+                        showPropertyCodeDialog = true
+                    },
+                    onDeleteAccount = {
+                        scope.launch { drawerState.close() }
+                        showDeleteAccountConfirmDialog = true
                     },
                     onSyncNow = {
                         viewModel.syncNow { success, msg ->
@@ -258,10 +427,30 @@ fun MainAppScreen(
                                 )
 
                                 NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.EXPENSES,
-                                    onClick = { selectedTab = NavigationTab.EXPENSES },
-                                    icon = { Icon(Icons.Default.Payments, contentDescription = "Expenses") },
-                                    label = { Text(if (selectedLanguage == "HI") "खर्चे" else "Expenses", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                    selected = selectedTab == NavigationTab.APPROVE,
+                                    onClick = { selectedTab = NavigationTab.APPROVE },
+                                    modifier = Modifier.testTag("bottom_nav_approve"),
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (pendingApprovalCount > 0) {
+                                                    Badge(
+                                                        containerColor = Color(0xFFDC2626),
+                                                        contentColor = Color.White
+                                                    ) {
+                                                        Text(
+                                                            text = if (pendingApprovalCount > 99) "99+" else "$pendingApprovalCount",
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.FactCheck, contentDescription = "Approve")
+                                        }
+                                    },
+                                    label = { Text(if (selectedLanguage == "HI") "मंज़ूरी" else "Approve", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = colors.navBarSelectedIcon,
                                         selectedTextColor = colors.navBarSelectedText,
@@ -367,12 +556,51 @@ fun MainAppScreen(
                             }
                         )
 
-                        NavigationTab.EXPENSES -> ExpensesScreen(
-                            expenses = expenses,
+                        NavigationTab.APPROVE -> ApproveScreen(
+                            pendingJoinRequests = pendingJoinRequests,
+                            pendingMeterSubmissions = pendingMeterSubmissions,
+                            renters = renters,
+                            rooms = rooms,
+                            bills = bills,
                             selectedLanguage = selectedLanguage,
-                            onAddExpenseClick = { showAddExpenseDialog = true },
-                            onDeleteExpenseClick = { expense ->
-                                viewModel.deleteExpense(expense)
+                            processingMeterSubmissionIds = processingMeterSubmissionIds,
+                            onApproveJoinAsExisting = { req, existingRenter, applyAppDetails, edited ->
+                                viewModel.approveJoinRequestAsExisting(
+                                    request = req,
+                                    existingRenter = existingRenter,
+                                    applyApplicationDetails = applyAppDetails,
+                                    edited = edited
+                                ) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onApproveJoinAsNew = { req, edited ->
+                                viewModel.approveJoinRequestAsNew(req, edited) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onRejectJoinRequest = { req, reason ->
+                                viewModel.rejectJoinRequest(req, reason) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (selectedLanguage == "HI") "अनुरोध अस्वीकार किया गया" else "Join request rejected",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onApproveMeterAsBill = { submission, billType ->
+                                viewModel.approveMeterSubmissionAsBill(submission, billType) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onRejectMeterSubmission = { submission, reason ->
+                                viewModel.rejectMeterSubmission(submission, reason) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (selectedLanguage == "HI") "मीटर रीडिंग अस्वीकार की गई" else "Meter reading rejected",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         )
 
@@ -383,9 +611,13 @@ fun MainAppScreen(
                             expenses = expenses,
                             renters = renters,
                             rooms = rooms,
+                            landlordName = landlordName,
                             selectedLanguage = selectedLanguage,
                             onExportClick = { showExportDataDialog = true },
-                            onAddExpenseClick = { showAddExpenseDialog = true }
+                            onAddExpenseClick = { showAddExpenseDialog = true },
+                            onDeleteExpenseClick = { expense ->
+                                viewModel.deleteExpense(expense)
+                            }
                         )
                     }
                 }
@@ -421,14 +653,35 @@ fun MainAppScreen(
                     launchDriveConsent()
                 }
             },
+            notificationsEnabled = notificationsEnabled,
+            onToggleNotifications = { enabled ->
+                viewModel.setNotificationsEnabled(enabled)
+                if (enabled && !hasSystemNotificationPermission) {
+                    requestOrOpenNotificationSettings()
+                }
+            },
+            dailyDueRemindersEnabled = dailyDueRemindersEnabled,
+            onToggleDailyDueReminders = { enabled ->
+                viewModel.setDailyDueRemindersEnabled(enabled)
+            },
+            hasSystemNotificationPermission = hasSystemNotificationPermission,
+            onRequestSystemNotificationPermission = requestOrOpenNotificationSettings,
+            onSendTestNotification = {
+                val sent = viewModel.sendTestSystemNotification()
+                android.widget.Toast.makeText(
+                    context,
+                    if (sent) {
+                        if (selectedLanguage == "HI") "टेस्ट नोटिफिकेशन भेजा गया!" else "Test notification sent!"
+                    } else {
+                        if (selectedLanguage == "HI") "कृपया पहले नोटिफिकेशन अनुमति चालू करें" else "Please allow notifications first"
+                    },
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
             onBackupToDrive = {
                 viewModel.backupAllDataToGoogleDrive(activity) { success, msg ->
                     android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
-            },
-            onResetWelcome = {
-                viewModel.resetWelcomeForTesting()
-                showSettingsDialog = false
             },
             onExportData = {
                 showSettingsDialog = false
@@ -436,6 +689,12 @@ fun MainAppScreen(
             },
             onClearAllData = {
                 viewModel.clearAllData()
+                showSettingsDialog = false
+                android.widget.Toast.makeText(
+                    context,
+                    if (selectedLanguage == "HI") "स्थानीय ऐप डेटा साफ़ कर दिया गया।" else "Local app data cleared.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             },
             onDismiss = { showSettingsDialog = false }
         )
@@ -544,6 +803,7 @@ fun MainAppScreen(
         AddRoomDialog(
             roomToEdit = roomToEdit,
             existingRooms = rooms,
+            selectedLanguage = selectedLanguage,
             onDismiss = {
                 showAddRoomDialog = false
                 roomToEdit = null
@@ -617,6 +877,15 @@ fun MainAppScreen(
             renters = renters,
             bills = bills,
             selectedLanguage = selectedLanguage,
+            isSystemNotificationActive = notificationsEnabled && hasSystemNotificationPermission,
+            onEnableSystemNotifications = {
+                if (!notificationsEnabled) {
+                    viewModel.setNotificationsEnabled(true)
+                }
+                if (!hasSystemNotificationPermission) {
+                    requestOrOpenNotificationSettings()
+                }
+            },
             onDismiss = { showNotificationsDialog = false },
             onCollectPaymentForRenter = { renter ->
                 selectedCollectRenter = renter
@@ -625,6 +894,170 @@ fun MainAppScreen(
             onAddBillForRenter = { renter ->
                 preSelectedRenterForBill = renter
                 showAddBillDialog = true
+            }
+        )
+    }
+
+    if (showPropertyCodeDialog) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showPropertyCodeDialog = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = { showPropertyCodeDialog = false },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(colors.surfaceCard, CircleShape)
+                            .testTag("close_property_code_dialog_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = colors.textPrimary
+                        )
+                    }
+
+                    OwnerPropertyCodeCard(
+                        propertyCode = ownerPropertyCode,
+                        ownerName = landlordName,
+                        selectedLanguage = selectedLanguage,
+                        onRegenerateCode = {
+                            viewModel.regenerateOwnerPropertyCode { success, resultText ->
+                                val toastMsg = if (success) {
+                                    if (selectedLanguage == "HI") "नया प्रॉपर्टी कोड जनरेट हुआ: $resultText" else "New Property Code generated: $resultText"
+                                } else {
+                                    resultText
+                                }
+                                android.widget.Toast.makeText(
+                                    context,
+                                    toastMsg,
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 0.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDeleteAccountConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDeletingAccount) {
+                    showDeleteAccountConfirmDialog = false
+                }
+            },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color(0xFFDC2626).copy(alpha = 0.14f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteForever,
+                            contentDescription = "Delete Account",
+                            tint = Color(0xFFDC2626)
+                        )
+                    }
+                    Text(
+                        text = if (selectedLanguage == "HI") "अकाउंट डिलीट करें?" else "Delete Account?",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (selectedLanguage == "HI") {
+                            "क्या आप वाकई अपना अकाउंट और उससे जुड़ा सारा डेटा हमेशा के लिए डिलीट करना चाहते हैं?\n\n• आपके सारे कमरे, किरायेदार, बिल, पेमेंट रिकॉर्ड, खर्चे और प्रॉपर्टी कोड हमेशा के लिए हट जाएंगे।\n• यह डेटा वापस रिकवर नहीं किया जा सकेगा।"
+                        } else {
+                            "Are you sure you want to permanently delete your account and all associated data?\n\n• All rooms, renters, bills, payment logs, expenses, and your property code will be erased permanently.\n• This action cannot be undone."
+                        },
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textMuted
+                    )
+                    if (isDeletingAccount) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color(0xFFDC2626)
+                            )
+                            Text(
+                                text = if (selectedLanguage == "HI") "अकाउंट व डेटा डिलीट हो रहा है..." else "Deleting account & data...",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFDC2626)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeletingAccount,
+                    onClick = {
+                        viewModel.deleteAccount(activity ?: context) { success, msg ->
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            if (success) {
+                                showDeleteAccountConfirmDialog = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_account_yes_btn")
+                ) {
+                    Text(
+                        text = if (selectedLanguage == "HI") "हाँ, डिलीट करें" else "Yes, Delete",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingAccount,
+                    onClick = { showDeleteAccountConfirmDialog = false },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_delete_account_btn")
+                ) {
+                    Text(
+                        text = if (selectedLanguage == "HI") "नहीं, रद्द करें" else "Cancel",
+                        color = colors.textMuted,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         )
     }

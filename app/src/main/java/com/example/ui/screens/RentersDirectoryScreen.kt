@@ -49,8 +49,7 @@ fun RentersDirectoryScreen(
 
     fun renterHasDue(r: RenterEntity): Boolean {
         val pendingAdv = (r.totalSecurityAgreed - r.securityPaid).coerceAtLeast(0.0)
-        val rBills = bills.filter { it.renterId == r.id }
-        val rRentDue = if (rBills.isEmpty()) 0.0 else r.currentDueBalance.coerceAtLeast(0.0)
+        val rRentDue = r.currentDueBalance.coerceAtLeast(0.0)
         return (pendingAdv + rRentDue) > 0
     }
 
@@ -129,10 +128,11 @@ fun RentersDirectoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
+                    val activeRentersCount = remember(renters) { renters.count { it.status == "ACTIVE" } }
                     FilterChip(
                         selected = selectedFilter == "ALL",
                         onClick = { selectedFilter = "ALL" },
-                        label = { Text("All Renters (${renters.size})") }
+                        label = { Text("All Renters ($activeRentersCount)") }
                     )
                 }
                 item {

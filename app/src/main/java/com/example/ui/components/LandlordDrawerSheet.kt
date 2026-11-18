@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddToDrive
@@ -14,10 +16,12 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -72,6 +76,9 @@ fun LandlordDrawerSheet(
     onOpenSettings: () -> Unit,
     onOpenExportData: () -> Unit = {},
     onOpenPastTenants: () -> Unit = {},
+    ownerPropertyCode: String = "",
+    onOpenPropertyCode: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onRestoreNow: () -> Unit = {},
     onSignOut: () -> Unit
@@ -90,7 +97,12 @@ fun LandlordDrawerSheet(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 // Drawer Top Profile Banner
                 Box(
                     modifier = Modifier
@@ -192,7 +204,7 @@ fun LandlordDrawerSheet(
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = if (selectedLanguage == "HI") "नाम और फोटो बदलें" else "Edit Name & Avatar",
+                                    text = if (selectedLanguage == "HI") "नाम, फोटो व UPI ID बदलें" else "Edit Name, Avatar & UPI ID",
                                     fontSize = 11.sp,
                                     color = colors.textMuted
                                 )
@@ -208,6 +220,167 @@ fun LandlordDrawerSheet(
                             .fillMaxWidth()
                             .testTag("drawer_option_profile")
                     )
+
+                    // Option 2: 8-Digit Property Code (Green Key icon)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Key,
+                                contentDescription = "8-Digit Property Code",
+                                tint = RentPaidGreen
+                            )
+                        },
+                        label = {
+                            val codeSubtitle = if (ownerPropertyCode.isNotBlank()) {
+                                val spacedCode = ownerPropertyCode.replace("-", " - ")
+                                if (selectedLanguage == "HI") "$spacedCode • कॉपी या बदलें" else "$spacedCode • Copy or Regenerate"
+                            } else {
+                                if (selectedLanguage == "HI") "यूनिक कोड जनरेट करने हेतु टैप करें" else "Tap to generate unique code"
+                            }
+                            Column {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "प्रॉपर्टी कोड" else "Property Code",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = codeSubtitle,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (ownerPropertyCode.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (ownerPropertyCode.isNotBlank()) RentPaidGreen else colors.textMuted
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenPropertyCode,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_property_code")
+                    )
+
+                    if (!isGuest) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isSyncing) Color(0xFF3B82F6).copy(alpha = 0.6f) else colors.border
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .testTag("drawer_option_cloud_sync")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(RentPaidGreen.copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color(0xFF3B82F6)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.CloudSync,
+                                                contentDescription = "Cloud Sync",
+                                                tint = RentPaidGreen,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "क्लाउड सिंक (Firebase)" else "Cloud Sync",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = when {
+                                                isSyncing -> if (selectedLanguage == "HI") "सिंक हो रहा है..." else "Syncing data..."
+                                                lastSyncStatus.isNotBlank() -> lastSyncStatus
+                                                else -> if (selectedLanguage == "HI") "ऑटो-सिंक चालू है" else "Auto-sync active"
+                                            },
+                                            fontSize = 10.5.sp,
+                                            color = colors.textMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onSyncNow,
+                                        enabled = !isSyncing,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("drawer_sync_now_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "सिंक करें" else "Sync Now",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = onRestoreNow,
+                                        enabled = !isSyncing,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("drawer_restore_now_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (selectedLanguage == "HI") "रीस्टोर" else "Restore",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Option: Google Drive Backup & Photo Storage (Drive)
                     Surface(
@@ -412,6 +585,41 @@ fun LandlordDrawerSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("drawer_option_past_tenants")
+                    )
+
+                    // Option 5: Delete Account (अकाउंट डिलीट करें)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = "Delete Account",
+                                tint = Color(0xFFEF4444)
+                            )
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "अकाउंट डिलीट करें (Delete Account)" else "Delete Account",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFEF4444)
+                                )
+                                Text(
+                                    text = if (selectedLanguage == "HI") "अकाउंट और सारा डेटा हमेशा के लिए हटाएं" else "Permanently delete account & all data",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onDeleteAccount,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color(0xFFEF4444).copy(alpha = 0.08f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_delete_account")
                     )
 
                     // Quick Theme Toggle Box in Drawer

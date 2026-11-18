@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.security.SecurePrefCrypto
 
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("room_rent_prefs", Context.MODE_PRIVATE)
@@ -15,8 +16,8 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_SELECTED_LANGUAGE, value).apply()
 
     var landlordName: String
-        get() = prefs.getString(KEY_LANDLORD_NAME, "Owner") ?: "Owner"
-        set(value) = prefs.edit().putString(KEY_LANDLORD_NAME, value).apply()
+        get() = SecurePrefCrypto.getString(prefs, KEY_LANDLORD_NAME, "Owner") ?: "Owner"
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_LANDLORD_NAME, value)
 
     var landlordPhotoUrl: String
         get() = prefs.getString(KEY_LANDLORD_PHOTO_URL, "avatar_1") ?: "avatar_1"
@@ -27,32 +28,60 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_IS_LOGGED_IN, value).apply()
 
     var userEmail: String
-        get() = prefs.getString(KEY_USER_EMAIL, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_USER_EMAIL, value).apply()
+        get() = SecurePrefCrypto.getString(prefs, KEY_USER_EMAIL, "") ?: ""
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_USER_EMAIL, value)
 
     var lastActiveUserId: String?
-        get() = prefs.getString(KEY_LAST_ACTIVE_USER_ID, null)
-        set(value) = prefs.edit().putString(KEY_LAST_ACTIVE_USER_ID, value).apply()
+        get() = SecurePrefCrypto.getString(prefs, KEY_LAST_ACTIVE_USER_ID, null)
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_LAST_ACTIVE_USER_ID, value)
 
     var appThemeMode: String
         get() = prefs.getString(KEY_APP_THEME_MODE, "LIGHT") ?: "LIGHT"
         set(value) = prefs.edit().putString(KEY_APP_THEME_MODE, value).apply()
 
     var landlordUpiId: String
-        get() = prefs.getString(KEY_LANDLORD_UPI_ID, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_LANDLORD_UPI_ID, value).apply()
+        get() = SecurePrefCrypto.getString(prefs, KEY_LANDLORD_UPI_ID, "") ?: ""
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_LANDLORD_UPI_ID, value)
 
     var isGoogleDriveSyncEnabled: Boolean
-        get() = prefs.getBoolean(KEY_DRIVE_SYNC_ENABLED, true)
+        get() = prefs.getBoolean(KEY_DRIVE_SYNC_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_DRIVE_SYNC_ENABLED, value).apply()
 
     var googleDriveFolderId: String?
-        get() = prefs.getString(KEY_DRIVE_FOLDER_ID, null)
-        set(value) = prefs.edit().putString(KEY_DRIVE_FOLDER_ID, value).apply()
+        get() = SecurePrefCrypto.getString(prefs, KEY_DRIVE_FOLDER_ID, null)
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_DRIVE_FOLDER_ID, value)
 
     var googleDriveLastSync: Long
         get() = prefs.getLong(KEY_DRIVE_LAST_SYNC, 0L)
         set(value) = prefs.edit().putLong(KEY_DRIVE_LAST_SYNC, value).apply()
+
+    var ownerPropertyCode: String
+        get() = SecurePrefCrypto.getString(prefs, KEY_OWNER_PROPERTY_CODE, "") ?: ""
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_OWNER_PROPERTY_CODE, value)
+
+    var userRole: String
+        get() = prefs.getString(KEY_USER_ROLE, "OWNER") ?: "OWNER"
+        set(value) = prefs.edit().putString(KEY_USER_ROLE, value).apply()
+
+    var renterPhone: String
+        get() = SecurePrefCrypto.getString(prefs, KEY_RENTER_PHONE, "") ?: ""
+        set(value) = SecurePrefCrypto.putString(prefs, KEY_RENTER_PHONE, value)
+
+    var notificationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, value).apply()
+
+    var dailyDueRemindersEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DAILY_DUE_REMINDERS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DAILY_DUE_REMINDERS_ENABLED, value).apply()
+
+    var hasAskedNotificationPermission: Boolean
+        get() = prefs.getBoolean(KEY_ASKED_NOTIFICATION_PERMISSION, false)
+        set(value) = prefs.edit().putBoolean(KEY_ASKED_NOTIFICATION_PERMISSION, value).apply()
+
+    fun clearAllPreferences() {
+        prefs.edit().clear().apply()
+    }
 
     companion object {
         private const val KEY_HAS_COMPLETED_WELCOME = "has_completed_welcome"
@@ -67,5 +96,11 @@ class AppPreferences(context: Context) {
         private const val KEY_DRIVE_SYNC_ENABLED = "google_drive_sync_enabled"
         private const val KEY_DRIVE_FOLDER_ID = "google_drive_folder_id"
         private const val KEY_DRIVE_LAST_SYNC = "google_drive_last_sync"
+        private const val KEY_OWNER_PROPERTY_CODE = "owner_property_code"
+        private const val KEY_USER_ROLE = "user_role"
+        private const val KEY_RENTER_PHONE = "renter_phone"
+        private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        private const val KEY_DAILY_DUE_REMINDERS_ENABLED = "daily_due_reminders_enabled"
+        private const val KEY_ASKED_NOTIFICATION_PERMISSION = "asked_notification_permission"
     }
 }

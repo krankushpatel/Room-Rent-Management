@@ -9,13 +9,24 @@ import com.example.auth.AuthManager
 import com.example.data.AppDatabase
 import com.example.data.FirebaseStorageRepository
 import com.example.data.FirestoreSyncRepository
+import com.example.data.MeterSubmissionClaimResult
 import com.example.data.RentRepository
 import com.example.data.model.BillEntity
 import com.example.data.model.ExpenseEntity
+import com.example.data.model.JoinRequestItem
+import com.example.data.model.MeterSubmissionItem
+import com.example.data.model.OwnerJoinApprovalEdit
+import com.example.data.model.OwnerPropertyPreview
 import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
+import com.example.data.model.RenterJoinApplication
+import com.example.data.model.RenterPortalState
 import com.example.data.model.RoomEntity
+import com.example.util.FileCompressionUtils
+import com.example.util.RentBillingUtils
+import com.example.util.RenterKycSubmission
+import com.example.util.RenterKycUtils
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -23,6 +34,9 @@ import java.util.*
 
 import com.example.data.AppPreferences
 import com.example.data.GoogleDriveRepository
+import com.example.notifications.NotificationStateStore
+import com.example.notifications.RentNotificationScheduler
+import com.example.notifications.SystemNotificationHelper
 
 data class LedgerOverviewState(
     val totalRentDue: Double = 0.0,
@@ -69,6 +83,27 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     private val _landlordUpiId = MutableStateFlow(appPreferences.landlordUpiId)
     val landlordUpiId: StateFlow<String> = _landlordUpiId.asStateFlow()
 
+    private val _ownerPropertyCode = MutableStateFlow(appPreferences.ownerPropertyCode)
+    val ownerPropertyCode: StateFlow<String> = _ownerPropertyCode.asStateFlow()
+
+    private val _userRole = MutableStateFlow(appPreferences.userRole)
+    val userRole: StateFlow<String> = _userRole.asStateFlow()
+
+    private val _renterPhone = MutableStateFlow(appPreferences.renterPhone)
+    val renterPhone: StateFlow<String> = _renterPhone.asStateFlow()
+
+    private val _notificationsEnabled = MutableStateFlow(appPreferences.notificationsEnabled)
+    val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
+    private val _dailyDueRemindersEnabled = MutableStateFlow(appPreferences.dailyDueRemindersEnabled)
+    val dailyDueRemindersEnabled: StateFlow<Boolean> = _dailyDueRemindersEnabled.asStateFlow()
+
+    private val _pendingNotificationTarget = MutableStateFlow<String?>(null)
+    val pendingNotificationTarget: StateFlow<String?> = _pendingNotificationTarget.asStateFlow()
+
+    private val _pendingNotificationRenterId = MutableStateFlow<Int?>(null)
+    val pendingNotificationRenterId: StateFlow<Int?> = _pendingNotificationRenterId.asStateFlow()
+
     val allRooms: StateFlow<List<RoomEntity>>
     val allRenters: StateFlow<List<RenterEntity>>
     val allBills: StateFlow<List<BillEntity>>
@@ -79,20 +114,57 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     val isSyncing: StateFlow<Boolean>
     val lastSyncStatus: StateFlow<String>
 
+    val pendingJoinRequests: StateFlow<List<JoinRequestItem>>
+    val pendingMeterSubmissions: StateFlow<List<MeterSubmissionItem>>
+    val pendingApprovalCount: StateFlow<Int>
+
+    val renterPortalState: StateFlow<RenterPortalState>
+
+    private val _isRenterActionLoading = MutableStateFlow(false)
+    val isRenterActionLoading: StateFlow<Boolean> = _isRenterActionLoading.asStateFlow()
+
+    private val _isDeletingAccount = MutableStateFlow(false)
+    val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
+
+    private val _isCheckingAccountRole = MutableStateFlow(false)
+    val isCheckingAccountRole: StateFlow<Boolean> = _isCheckingAccountRole.asStateFlow()
+
+    private val meterApprovalLock = Any()
+    private val inFlightMeterSubmissionIds = mutableSetOf<String>()
+    private val handledMeterSubmissionIds = Collections.synchronizedSet(mutableSetOf<String>())
+    private val _processingMeterSubmissionIds = MutableStateFlow<Set<String>>(emptySet())
+    val processingMeterSubmissionIds: StateFlow<Set<String>> = _processingMeterSubmissionIds.asStateFlow()
+
+    private val joinApprovalLock = Any()
+    private val inFlightJoinRequestIds = mutableSetOf<String>()
+
     val ledgerOverview: StateFlow<LedgerOverviewState>
 
     val currentUser = AuthManager.getInstance(application).currentUserState
 
     init {
-        if (appPreferences.appThemeMode == "SYSTEM") {
-            setAppThemeMode("LIGHT")
-        }
         val db = AppDatabase.getDatabase(application)
         repository = RentRepository(db.rentDao())
         firestoreSync = FirestoreSyncRepository(db.rentDao(), application)
 
         isSyncing = firestoreSync.isSyncing
         lastSyncStatus = firestoreSync.lastSyncStatus
+        pendingJoinRequests = firestoreSync.pendingJoinRequests
+        pendingMeterSubmissions = combine(
+            firestoreSync.pendingMeterSubmissions,
+            repository.allBills
+        ) { subs, bills ->
+            val billedSubmissionIds = bills
+                .mapNotNull { it.submissionId?.takeIf { id -> id.isNotBlank() } }
+                .toSet()
+            subs.filterNot { sub ->
+                sub.submissionId in billedSubmissionIds || handledMeterSubmissionIds.contains(sub.submissionId)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        pendingApprovalCount = combine(pendingJoinRequests, pendingMeterSubmissions) { reqs, subs ->
+            reqs.size + subs.size
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+        renterPortalState = firestoreSync.renterPortalState
 
         allRooms = repository.allRooms
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -158,34 +230,101 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LedgerOverviewState())
 
-        // Start Firestore Sync when user is logged in
+        viewModelScope.launch {
+            googleDriveRepo.hasDrivePermission.collect { hasPerm ->
+                if (hasPerm && !appPreferences.isGoogleDriveSyncEnabled) {
+                    appPreferences.isGoogleDriveSyncEnabled = true
+                }
+                _isGoogleDriveSyncEnabled.value = appPreferences.isGoogleDriveSyncEnabled
+            }
+        }
+
+        // Resolve permanent cloud role lock on Google login (new/deleted users go to WelcomeScreen; existing users skip directly to their portal)
         viewModelScope.launch {
             currentUser.collectLatest { user ->
-                val currentUid = user?.uid
-                val prevUid = appPreferences.lastActiveUserId
+                if (user == null || user.isGuest) {
+                    _isCheckingAccountRole.value = false
+                } else if (appPreferences.lastActiveUserId == user.uid && _hasCompletedWelcome.value) {
+                    _isCheckingAccountRole.value = false
+                } else {
+                    _isCheckingAccountRole.value = true
+                    try {
+                        val registration = firestoreSync.resolveUserCloudRegistration(user.uid)
+                        if (registration.isRegistered) {
+                            setUserRole(registration.role)
+                            if (!registration.language.isNullOrBlank()) {
+                                appPreferences.selectedLanguage = registration.language
+                                _selectedLanguage.value = registration.language
+                            }
+                            appPreferences.lastActiveUserId = user.uid
+                            appPreferences.hasCompletedWelcome = true
+                            _hasCompletedWelcome.value = true
+                        } else {
+                            appPreferences.lastActiveUserId = user.uid
+                            appPreferences.hasCompletedWelcome = false
+                            _hasCompletedWelcome.value = false
+                        }
+                    } finally {
+                        _isCheckingAccountRole.value = false
+                    }
+                }
+            }
+        }
 
-                if (user != null && !user.isGuest) {
+        // Start Firestore Sync ONLY after account role verification & Welcome completion
+        viewModelScope.launch {
+            combine(
+                combine(currentUser, userRole, hasCompletedWelcome, ::Triple),
+                isCheckingAccountRole
+            ) { triple, checkingRole ->
+                Pair(triple, checkingRole)
+            }.collectLatest { (triple, checkingRole) ->
+                val (user, role, welcomed) = triple
+                val currentUid = user?.uid
+
+                if (user != null && !user.isGuest && welcomed && !checkingRole) {
                     if (currentUid != null) {
                         appPreferences.lastActiveUserId = currentUid
                     }
-                    firestoreSync.startSync(
-                        userId = user.uid,
-                        localOwnerName = _landlordName.value,
-                        localOwnerPhotoUrl = _landlordPhotoUrl.value,
-                        onProfileSync = { cloudName, cloudPhoto ->
-                            if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
-                                _landlordName.value = cloudName
-                                appPreferences.landlordName = cloudName
-                                if (cloudPhoto.isNotBlank()) {
-                                    _landlordPhotoUrl.value = cloudPhoto
-                                    appPreferences.landlordPhotoUrl = cloudPhoto
+                    if (role == "RENTER") {
+                        firestoreSync.stopSync()
+                        firestoreSync.startRenterPortalSync(user.uid)
+                    } else {
+                        firestoreSync.stopRenterPortalSync()
+                        firestoreSync.startSync(
+                            userId = user.uid,
+                            localOwnerName = _landlordName.value,
+                            localOwnerPhotoUrl = _landlordPhotoUrl.value,
+                            onProfileSync = { cloudName, cloudPhoto ->
+                                if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
+                                    _landlordName.value = cloudName
+                                    appPreferences.landlordName = cloudName
+                                    if (cloudPhoto.isNotBlank()) {
+                                        _landlordPhotoUrl.value = cloudPhoto
+                                        appPreferences.landlordPhotoUrl = cloudPhoto
+                                    }
+                                    AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
                                 }
-                                AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
                             }
+                        )
+                        // Restore existing cloud Property Code or atomically claim a unique 4-digit + 4-letter code
+                        val resolvedCode = firestoreSync.resolveOrAssignOwnerPropertyCode(
+                            ownerUid = user.uid,
+                            localFallbackCode = _ownerPropertyCode.value.ifBlank { null },
+                            ownerName = _landlordName.value,
+                            upiId = _landlordUpiId.value
+                        )
+                        if (resolvedCode.isNotBlank()) {
+                            _ownerPropertyCode.value = resolvedCode
+                            appPreferences.ownerPropertyCode = resolvedCode
                         }
-                    )
+                    }
                 } else {
+                    if (user != null && user.isGuest && welcomed && !checkingRole && role != "RENTER") {
+                        ensureOwnerPropertyCode()
+                    }
                     firestoreSync.stopSync()
+                    firestoreSync.stopRenterPortalSync()
                 }
             }
         }
@@ -257,7 +396,10 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         val user = currentUser.value
         if (user != null && !user.isGuest) {
             viewModelScope.launch {
-                val result = firestoreSync.pullAllDataFromCloud(user.uid) { cloudName, cloudPhoto ->
+                val result = firestoreSync.pullAllDataFromCloud(
+                    userId = user.uid,
+                    pruneRemoteDeletions = true
+                ) { cloudName, cloudPhoto ->
                     if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
                         _landlordName.value = cloudName
                         appPreferences.landlordName = cloudName
@@ -289,8 +431,14 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val generatedId = repository.addRenter(renter)
             val finalId = generatedId.toInt()
-            val initialRenter = renter.copy(id = finalId)
+            val initialRenter = repository.getRenterById(finalId) ?: renter.copy(id = finalId)
             firestoreSync.pushRenter(initialRenter)
+
+            val room = (initialRenter.roomId?.let { repository.getRoomById(it) })
+                ?: repository.getRoomByNumber(initialRenter.roomNumber)
+            if (room != null) {
+                firestoreSync.pushRoom(room)
+            }
 
             val latestPayment = repository.getLatestPayment()
             if (latestPayment != null && latestPayment.renterId == finalId) {
@@ -347,19 +495,19 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // If Google Drive sync is enabled, also backup documents to user's Google Drive folder
-                if (appPreferences.isGoogleDriveSyncEnabled) {
+                if (appPreferences.isGoogleDriveSyncEnabled || googleDriveRepo.hasDrivePermission.value) {
                     try {
                         if (!renter.photoUri.isNullOrBlank()) {
-                            googleDriveRepo.uploadRenterDocumentToDrive(null, "renter_photo", renter.fullName, renter.roomNumber, renter.photoUri)
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "renter_photo", renter.fullName, renter.roomNumber, renter.photoUri, replaceExisting = true)
                         }
                         if (!renter.familyAadharPhotoUri.isNullOrBlank()) {
-                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_front", renter.fullName, renter.roomNumber, renter.familyAadharPhotoUri)
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_front", renter.fullName, renter.roomNumber, renter.familyAadharPhotoUri, replaceExisting = true)
                         }
                         if (!renter.familyAadharBackPhotoUri.isNullOrBlank()) {
-                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_back", renter.fullName, renter.roomNumber, renter.familyAadharBackPhotoUri)
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_back", renter.fullName, renter.roomNumber, renter.familyAadharBackPhotoUri, replaceExisting = true)
                         }
                         if (!renter.meterPhotoUri.isNullOrBlank()) {
-                            googleDriveRepo.uploadRenterDocumentToDrive(null, "meter", renter.fullName, renter.roomNumber, renter.meterPhotoUri)
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "meter", renter.fullName, renter.roomNumber, renter.meterPhotoUri, replaceExisting = true)
                         }
                     } catch (_: Exception) {}
                 }
@@ -369,6 +517,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateRenter(renter: RenterEntity) {
         viewModelScope.launch {
+            val originalLocal = repository.getRenterById(renter.id)
             repository.updateRenter(renter)
             firestoreSync.pushRenter(renter)
 
@@ -419,18 +568,40 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     repository.updateRenter(updated)
                     firestoreSync.pushRenter(updated)
                 }
+
+                // Backup changed local photos/documents to Google Drive with replacement
+                if (appPreferences.isGoogleDriveSyncEnabled || googleDriveRepo.hasDrivePermission.value) {
+                    try {
+                        if (!renter.photoUri.isNullOrBlank() && renter.photoUri != originalLocal?.photoUri) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "renter_photo", renter.fullName, renter.roomNumber, renter.photoUri, replaceExisting = true)
+                        }
+                        if (!renter.familyAadharPhotoUri.isNullOrBlank() && renter.familyAadharPhotoUri != originalLocal?.familyAadharPhotoUri) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_front", renter.fullName, renter.roomNumber, renter.familyAadharPhotoUri, replaceExisting = true)
+                        }
+                        if (!renter.familyAadharBackPhotoUri.isNullOrBlank() && renter.familyAadharBackPhotoUri != originalLocal?.familyAadharBackPhotoUri) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "aadhar_back", renter.fullName, renter.roomNumber, renter.familyAadharBackPhotoUri, replaceExisting = true)
+                        }
+                        if (!renter.meterPhotoUri.isNullOrBlank() && renter.meterPhotoUri != originalLocal?.meterPhotoUri) {
+                            googleDriveRepo.uploadRenterDocumentToDrive(null, "meter", renter.fullName, renter.roomNumber, renter.meterPhotoUri, replaceExisting = true)
+                        }
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
 
     fun deleteRenter(renter: RenterEntity) {
         viewModelScope.launch {
-            repository.deleteRenter(renter)
-            val room = repository.getRoomByNumber(renter.roomNumber)
+            val deleteResult = repository.deleteRenter(renter)
+            firestoreSync.pushPastRenter(deleteResult.pastRenter)
+            val room = deleteResult.updatedRoom ?: repository.getRoomByNumber(renter.roomNumber)
             if (room != null) {
                 firestoreSync.pushRoom(room)
             }
-            firestoreSync.deleteRenter(renter.id)
+            if (!renter.linkedRenterUid.isNullOrBlank()) {
+                firestoreSync.updateRenterLinkStatus(renter.linkedRenterUid, "VACATED")
+            }
+            firestoreSync.deleteRenter(renter.id, renter.linkedRenterUid)
 
             // Delete all documents and meter images of this renter from Google Drive
             try {
@@ -477,10 +648,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     fun settleDepositRefund(renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) {
         viewModelScope.launch {
-            repository.settleDepositRefund(renterId, refundAmount, deductionAmount, remarks)
+            val refundPayment = repository.settleDepositRefund(renterId, refundAmount, deductionAmount, remarks)
             val updatedRenter = repository.getRenterById(renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)
+            }
+            if (refundPayment != null && refundPayment.amountPaid > 0.0) {
+                firestoreSync.pushPayment(refundPayment)
             }
         }
     }
@@ -495,14 +669,21 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         transactionRef: String = ""
     ) {
         viewModelScope.launch {
-            repository.recordPayment(renterId, amount, paymentMode, remarks, paymentDateMs, paymentCategory, transactionRef)
+            val createdPayments = repository.recordPayment(
+                renterId = renterId,
+                amount = amount,
+                paymentMode = paymentMode,
+                remarks = remarks,
+                paymentDateMs = paymentDateMs,
+                paymentCategory = paymentCategory,
+                transactionRef = transactionRef
+            )
             val updatedRenter = repository.getRenterById(renterId)
             if (updatedRenter != null) {
                 firestoreSync.pushRenter(updatedRenter)
             }
-            val latestPayment = repository.getLatestPayment()
-            if (latestPayment != null) {
-                firestoreSync.pushPayment(latestPayment)
+            createdPayments.forEach { payment ->
+                firestoreSync.pushPayment(payment)
             }
             val renterBills = repository.getBillsForRenterList(renterId)
             renterBills.forEach { bill ->
@@ -514,7 +695,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     fun generateBill(bill: BillEntity) {
         viewModelScope.launch {
             val generatedId = repository.generateBill(bill)
-            val finalBill = bill.copy(id = generatedId.toInt())
+            val finalBill = repository.getBillById(generatedId.toInt()) ?: bill.copy(id = generatedId.toInt())
             firestoreSync.pushBill(finalBill)
             val updatedRenter = repository.getRenterById(bill.renterId)
             if (updatedRenter != null) {
@@ -529,7 +710,8 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         docType = "meter_bill_${bill.billMonthYear.replace("\\s+".toRegex(), "_")}",
                         renterName = bill.renterName,
                         roomNumber = bill.roomNumber,
-                        localUriString = bill.meterPhotoUri
+                        localUriString = bill.meterPhotoUri,
+                        replaceExisting = true
                     )
                 } catch (_: Exception) {}
             }
@@ -550,7 +732,8 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         docType = "meter_bill_${bill.billMonthYear.replace("\\s+".toRegex(), "_")}",
                         renterName = bill.renterName,
                         roomNumber = bill.roomNumber,
-                        localUriString = newPhotoUri
+                        localUriString = newPhotoUri,
+                        replaceExisting = true
                     )
                 } catch (_: Exception) {}
             }
@@ -573,7 +756,8 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                         docType = "meter_bill_${b.billMonthYear.replace("\\s+".toRegex(), "_")}",
                         renterName = b.renterName,
                         roomNumber = b.roomNumber,
-                        localUriString = b.meterPhotoUri
+                        localUriString = b.meterPhotoUri,
+                        replaceExisting = false
                     )
                 }
             } catch (e: Exception) {
@@ -633,7 +817,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addExpense(amount: Double, category: String, notes: String, dateMs: Long = System.currentTimeMillis()) {
         viewModelScope.launch {
-            val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+            val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
             val formatted = dateFormat.format(Date(dateMs))
             val expense = ExpenseEntity(
                 amount = amount,
@@ -659,14 +843,44 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         _hasCompletedWelcome.value = true
     }
 
+    fun completeWelcomeWithRole(role: String) {
+        val normalized = if (role == "RENTER") "RENTER" else "OWNER"
+        setUserRole(normalized)
+        appPreferences.hasCompletedWelcome = true
+        _hasCompletedWelcome.value = true
+        val user = currentUser.value
+        if (user != null && !user.isGuest) {
+            appPreferences.lastActiveUserId = user.uid
+            viewModelScope.launch {
+                firestoreSync.registerUserRole(
+                    userId = user.uid,
+                    role = normalized,
+                    language = _selectedLanguage.value,
+                    email = user.email,
+                    displayName = user.displayName
+                )
+            }
+        }
+    }
+
     fun setLanguage(language: String) {
         appPreferences.selectedLanguage = language
         _selectedLanguage.value = language
+        val user = currentUser.value
+        if (user != null && !user.isGuest && _hasCompletedWelcome.value) {
+            firestoreSync.pushUserLanguage(user.uid, language)
+        }
     }
 
     fun setAppThemeMode(mode: String) {
         appPreferences.appThemeMode = mode
         _appThemeMode.value = mode
+    }
+
+    fun setUserRole(role: String) {
+        val normalized = if (role == "RENTER") "RENTER" else "OWNER"
+        appPreferences.userRole = normalized
+        _userRole.value = normalized
     }
 
     fun updateLandlordProfile(name: String, photoUrl: String) {
@@ -676,11 +890,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         _landlordPhotoUrl.value = photoUrl
         AuthManager.getInstance().updateUserProfile(name, photoUrl)
         val user = currentUser.value
-        if (user != null && !user.isGuest) {
+        if (user != null && !user.isGuest && _userRole.value == "OWNER") {
             firestoreSync.pushOwnerProfile(
                 ownerName = name,
                 ownerPhotoUrl = photoUrl,
                 email = user.email,
+                propertyCode = _ownerPropertyCode.value,
+                upiId = _landlordUpiId.value,
                 targetUserId = user.uid
             )
         }
@@ -690,6 +906,824 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = upiId.trim()
         appPreferences.landlordUpiId = trimmed
         _landlordUpiId.value = trimmed
+        val user = currentUser.value
+        if (user != null && !user.isGuest && _userRole.value == "OWNER") {
+            firestoreSync.pushOwnerUpiId(
+                upiId = trimmed,
+                targetUserId = user.uid,
+                propertyCode = _ownerPropertyCode.value,
+                ownerName = _landlordName.value
+            )
+        }
+    }
+
+    // ==================== RENTER PORTAL ACTIONS ====================
+
+    fun updateRenterProfile(name: String, phone: String, photoUrl: String) {
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        appPreferences.landlordName = cleanName
+        appPreferences.landlordPhotoUrl = photoUrl
+        appPreferences.renterPhone = cleanPhone
+        _landlordName.value = cleanName
+        _landlordPhotoUrl.value = photoUrl
+        _renterPhone.value = cleanPhone
+        AuthManager.getInstance().updateUserProfile(cleanName, photoUrl)
+    }
+
+    fun submitRenterKycProfile(
+        submission: RenterKycSubmission,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val portal = renterPortalState.value
+        val link = portal.linkInfo
+        val linkedRenter = portal.linkedRenter
+        val cleanName = submission.fullName.trim()
+        val cleanPhone = submission.mobileNumber.trim()
+        val photoVal = submission.photoUri ?: _landlordPhotoUrl.value
+
+        if (user == null || user.isGuest || link == null || link.status != "ACTIVE") {
+            updateRenterProfile(cleanName, cleanPhone, photoVal)
+            onResult(
+                true,
+                if (_selectedLanguage.value == "HI") "प्रोफाइल अपडेट हो गया" else "Profile updated"
+            )
+            return
+        }
+
+        val renterId = linkedRenter?.id ?: link.renterId
+        if (link.ownerUid.isBlank() || renterId <= 0) {
+            onResult(false, "Linked owner record not found.")
+            return
+        }
+
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.submitRenterKycProfile(
+                    ownerUid = link.ownerUid,
+                    renterId = renterId,
+                    renterUid = user.uid,
+                    submission = submission
+                )
+                if (res.isSuccess) {
+                    val savedPhoto = res.getOrNull()?.takeIf { it.isNotBlank() } ?: photoVal
+                    updateRenterProfile(cleanName, cleanPhone, savedPhoto)
+                    onResult(
+                        true,
+                        if (_selectedLanguage.value == "HI") "प्रोफाइल और KYC मालिक के साथ सिंक हो गया!" else "Profile & KYC synced with owner!"
+                    )
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to sync KYC")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun lookupOwnerPropertyCode(
+        code: String,
+        onResult: (Result<OwnerPropertyPreview>) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.lookupOwnerByPropertyCode(code)
+                onResult(res)
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun sendRenterJoinRequest(
+        application: RenterJoinApplication,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Please sign in with Google to connect with your Owner.")
+            return
+        }
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val cleanPhone = application.renterPhone.trim()
+                val cleanName = application.renterName.trim()
+                appPreferences.renterPhone = cleanPhone
+                _renterPhone.value = cleanPhone
+                if (cleanName.isNotBlank()) {
+                    appPreferences.landlordName = cleanName
+                    _landlordName.value = cleanName
+                }
+                val res = firestoreSync.submitRenterJoinRequest(
+                    renterUid = user.uid,
+                    renterEmail = user.email,
+                    application = application
+                )
+                if (res.isSuccess) {
+                    onResult(
+                        true,
+                        if (_selectedLanguage.value == "HI") "पूरा आवेदन मालिक को भेज दिया गया!" else "Complete application sent to owner!"
+                    )
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to send request")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun cancelPendingJoinRequest(
+        ownerUid: String,
+        requestId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.cancelRenterJoinRequest(ownerUid, requestId, user.uid)
+                if (res.isSuccess) {
+                    onResult(true, if (_selectedLanguage.value == "HI") "अनुरोध रद्द किया गया" else "Join request cancelled")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to cancel")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun submitRenterMeterReading(
+        billMonthYear: String,
+        currentReading: Double,
+        billType: String = "COMBINED",
+        note: String,
+        localPhotoUri: String?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val portal = renterPortalState.value
+        val link = portal.linkInfo
+        val renter = portal.linkedRenter
+        if (user == null || user.isGuest || link == null || link.status != "ACTIVE") {
+            onResult(false, "Active room link required to submit reading.")
+            return
+        }
+        val prevReading = rememberLatestMeterReading(renter, portal.bills)
+        if (currentReading < prevReading) {
+            onResult(
+                false,
+                if (_selectedLanguage.value == "HI") "नई रीडिंग पिछली रीडिंग (${"%.1f".format(prevReading)}) से कम नहीं हो सकती"
+                else "Current reading cannot be less than previous reading (${"%.1f".format(prevReading)})"
+            )
+            return
+        }
+
+        val normalizedBillType = if (billType.equals("UTILITY_ONLY", ignoreCase = true)) "UTILITY_ONLY" else "COMBINED"
+        val periodResult = renter?.let { RentBillingUtils.calculateBillingPeriod(it, billMonthYear) }
+        val billingPeriodStr = if (normalizedBillType == "UTILITY_ONLY") {
+            "Utility Cycle • $billMonthYear"
+        } else {
+            periodResult?.periodDisplay ?: ""
+        }
+        val rentForPeriod = if (normalizedBillType == "COMBINED") {
+            periodResult?.calculatedRent ?: (renter?.monthlyRent ?: 0.0)
+        } else {
+            0.0
+        }
+
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.submitRenterMeterReading(
+                    ownerUid = link.ownerUid,
+                    renterUid = user.uid,
+                    renterId = renter?.id ?: link.renterId,
+                    renterName = renter?.fullName ?: link.renterName.ifBlank { _landlordName.value },
+                    roomNumber = renter?.roomNumber ?: link.roomNumber,
+                    billMonthYear = billMonthYear,
+                    previousReading = prevReading,
+                    currentReading = currentReading,
+                    unitRate = renter?.electricityUnitRate ?: 8.0,
+                    fixedWaterCharge = if (renter?.isUtilitiesEnabled != false) (renter?.fixedWaterCharge ?: 0.0) else 0.0,
+                    monthlyRent = rentForPeriod,
+                    billType = normalizedBillType,
+                    billingPeriod = billingPeriodStr,
+                    note = note,
+                    localPhotoUri = localPhotoUri
+                )
+                if (res.isSuccess) {
+                    onResult(
+                        true,
+                        if (_selectedLanguage.value == "HI") "मीटर रीडिंग और फोटो मालिक को भेजी गई!" else "Meter reading submitted for owner approval!"
+                    )
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to submit reading")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    private fun rememberLatestMeterReading(renter: RenterEntity?, bills: List<BillEntity>): Double {
+        return RentBillingUtils.getLatestMeterReading(renter, bills)
+    }
+
+    fun submitRenterSelfPayment(
+        targetBillId: Int?,
+        amount: Double,
+        paymentMode: String = "UPI",
+        transactionRef: String = "",
+        remarks: String = "",
+        onResult: (Result<PaymentLogEntity>) -> Unit
+    ) {
+        val user = currentUser.value
+        val portal = renterPortalState.value
+        val link = portal.linkInfo
+        val renter = portal.linkedRenter
+        if (user == null || user.isGuest || link == null || link.status != "ACTIVE") {
+            onResult(Result.failure(Exception("Active room link required to make a payment.")))
+            return
+        }
+        val renterId = renter?.id ?: link.renterId
+        if (renterId <= 0 || amount <= 0.0 || amount > 500_000.0) {
+            onResult(Result.failure(Exception("Please enter a valid payment amount (₹1 – ₹5,00,000).")))
+            return
+        }
+
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.recordRenterAppPayment(
+                    ownerUid = link.ownerUid,
+                    renterUid = user.uid,
+                    renterId = renterId,
+                    targetBillId = targetBillId,
+                    amount = amount,
+                    paymentMode = paymentMode,
+                    transactionRef = transactionRef,
+                    remarks = remarks
+                )
+                onResult(res)
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun unlinkRenterProperty(onResult: (Boolean, String) -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.unlinkRenterProperty(user.uid)
+                if (res.isSuccess) {
+                    onResult(true, if (_selectedLanguage.value == "HI") "प्रॉपर्टी से लिंक हटा दिया गया" else "Unlinked from property")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to unlink")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    /**
+     * Ensures the logged-in owner has their persisted Property Code loaded from Firestore
+     * (without replacing an existing cloud code). Only assigns a new unique code if none exists.
+     */
+    fun ensureOwnerPropertyCode() {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            val local = _ownerPropertyCode.value.ifBlank {
+                appPreferences.ownerPropertyCode.ifBlank {
+                    FirestoreSyncRepository.generateFormattedPropertyCode()
+                }
+            }
+            _ownerPropertyCode.value = local
+            appPreferences.ownerPropertyCode = local
+            return
+        }
+        viewModelScope.launch {
+            val resolved = firestoreSync.resolveOrAssignOwnerPropertyCode(
+                ownerUid = user.uid,
+                localFallbackCode = _ownerPropertyCode.value.ifBlank { appPreferences.ownerPropertyCode.ifBlank { null } },
+                ownerName = _landlordName.value,
+                upiId = _landlordUpiId.value
+            ).ifBlank {
+                FirestoreSyncRepository.generateFormattedPropertyCode()
+            }
+            _ownerPropertyCode.value = resolved
+            appPreferences.ownerPropertyCode = resolved
+        }
+    }
+
+    /**
+     * Regenerates a new globally unique 8-character property code (4 digits + 4 capital letters,
+     * e.g. 4829-XKMP) and releases the owner's previous code so other owners can claim it later.
+     * Existing tenants remain unaffected because they are bound via permanent UID.
+     */
+    fun regenerateOwnerPropertyCode(onResult: ((Boolean, String) -> Unit)? = null) {
+        viewModelScope.launch {
+            val user = currentUser.value
+            if (user == null || user.isGuest) {
+                val msg = if (_selectedLanguage.value == "HI") {
+                    "यूनिक कोड बदलने के लिए कृपया Google से लॉगिन करें"
+                } else {
+                    "Please sign in with Google to generate a unique code"
+                }
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+
+            val oldCode = _ownerPropertyCode.value
+            val result = firestoreSync.claimUniquePropertyCode(
+                ownerUid = user.uid,
+                oldCode = oldCode.ifBlank { null },
+                ownerName = _landlordName.value,
+                upiId = _landlordUpiId.value
+            )
+            if (result.isSuccess) {
+                val newCode = result.getOrThrow()
+                appPreferences.ownerPropertyCode = newCode
+                _ownerPropertyCode.value = newCode
+                onResult?.invoke(true, newCode)
+            } else {
+                val err = result.exceptionOrNull()?.localizedMessage ?: if (_selectedLanguage.value == "HI") {
+                    "नया कोड जनरेट नहीं हो सका, इंटरनेट जांचें"
+                } else {
+                    "Could not regenerate unique code. Check internet connection."
+                }
+                onResult?.invoke(false, err)
+            }
+        }
+    }
+
+    fun approveJoinRequestAsExisting(
+        request: JoinRequestItem,
+        existingRenter: RenterEntity,
+        applyApplicationDetails: Boolean = true,
+        edited: OwnerJoinApprovalEdit? = null,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val reqId = request.requestId.trim()
+        if (reqId.isNotBlank()) {
+            synchronized(joinApprovalLock) {
+                if (!inFlightJoinRequestIds.add(reqId)) return
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val updatedRenter = if (applyApplicationDetails) {
+                    val srcEmergency = (edited?.emergencyContact ?: request.emergencyContact).trim().ifBlank { null }
+                    val srcPhoto = (edited?.photoUri ?: request.photoUri)?.takeIf { it.isNotBlank() }
+                    val srcAadharNum = (edited?.familyAadharNumber ?: request.familyAadharNumber)?.filter { it.isDigit() }?.ifBlank { null }
+                    val srcAadharFront = (edited?.familyAadharPhotoUri ?: request.familyAadharPhotoUri)?.takeIf { it.isNotBlank() }
+                    val srcAadharBack = (edited?.familyAadharBackPhotoUri ?: request.familyAadharBackPhotoUri)?.takeIf { it.isNotBlank() }
+                    val srcRoommates = (edited?.roommatesInfo ?: request.roommatesInfo)?.takeIf { it.isNotBlank() }
+                    val srcMoveIn = (edited?.moveInDate?.ifBlank { null } ?: request.moveInDate).trim()
+                    val srcRentCycle = (edited?.rentCycleType?.ifBlank { null } ?: request.rentCycleType).ifBlank { existingRenter.rentCycleType }
+                    val srcMeterPhoto = (edited?.meterPhotoUri ?: request.meterPhotoUri)?.takeIf { it.isNotBlank() }
+                    val srcCategory = RenterKycUtils.normalizeTenantCategory(edited?.tenantCategory ?: request.tenantCategory)
+                    val srcMembers = (edited?.totalFamilyMembers ?: request.totalFamilyMembers).coerceAtLeast(1)
+
+                    existingRenter.copy(
+                        fullName = existingRenter.fullName.ifBlank { (edited?.fullName ?: request.renterName).trim().ifBlank { "Tenant" } },
+                        mobileNumber = existingRenter.mobileNumber.ifBlank { (edited?.mobileNumber ?: request.renterPhone).trim() },
+                        emergencyContact = existingRenter.emergencyContact?.ifBlank { null } ?: srcEmergency,
+                        photoUri = existingRenter.photoUri?.ifBlank { null } ?: srcPhoto,
+                        meterPhotoUri = existingRenter.meterPhotoUri?.ifBlank { null } ?: srcMeterPhoto,
+                        tenantCategory = if (srcRoommates != null || request.hasCompleteKyc) srcCategory else existingRenter.tenantCategory,
+                        totalFamilyMembers = if (existingRenter.totalFamilyMembers <= 1 && srcMembers > 1) srcMembers else existingRenter.totalFamilyMembers,
+                        roommatesInfo = existingRenter.roommatesInfo?.ifBlank { null } ?: srcRoommates,
+                        familyAadharNumber = existingRenter.familyAadharNumber?.ifBlank { null } ?: srcAadharNum,
+                        familyAadharPhotoUri = existingRenter.familyAadharPhotoUri?.ifBlank { null } ?: srcAadharFront,
+                        familyAadharBackPhotoUri = existingRenter.familyAadharBackPhotoUri?.ifBlank { null } ?: srcAadharBack,
+                        villageStreet = existingRenter.villageStreet.ifBlank { (edited?.villageStreet ?: request.villageStreet).trim() },
+                        postOffice = existingRenter.postOffice.ifBlank { (edited?.postOffice ?: request.postOffice).trim() },
+                        policeStation = existingRenter.policeStation.ifBlank { (edited?.policeStation ?: request.policeStation).trim() },
+                        district = existingRenter.district.ifBlank { (edited?.district ?: request.district).trim() },
+                        stateName = existingRenter.stateName.ifBlank { (edited?.stateName ?: request.stateName).trim() },
+                        pincode = existingRenter.pincode.ifBlank { (edited?.pincode ?: request.pincode).filter { it.isDigit() }.trim() },
+                        moveInDate = srcMoveIn.ifBlank { existingRenter.moveInDate },
+                        rentCycleType = srcRentCycle,
+                        linkedRenterUid = request.renterUid,
+                        linkedRenterEmail = request.renterEmail,
+                        linkStatus = "ACTIVE"
+                    )
+                } else {
+                    existingRenter.copy(
+                        mobileNumber = existingRenter.mobileNumber.ifBlank { request.renterPhone },
+                        linkedRenterUid = request.renterUid,
+                        linkedRenterEmail = request.renterEmail,
+                        linkStatus = "ACTIVE"
+                    )
+                }
+                repository.updateRenter(updatedRenter)
+                firestoreSync.pushRenter(updatedRenter)
+                firestoreSync.approveJoinRequest(
+                    request = request,
+                    renterId = updatedRenter.id,
+                    roomNumber = updatedRenter.roomNumber,
+                    ownerName = _landlordName.value,
+                    approvedRenterName = updatedRenter.fullName
+                )
+                onComplete?.invoke(true, "${updatedRenter.fullName} linked with Room ${updatedRenter.roomNumber}")
+            } catch (e: Exception) {
+                onComplete?.invoke(false, e.localizedMessage ?: "Failed to link tenant")
+            } finally {
+                if (reqId.isNotBlank()) {
+                    synchronized(joinApprovalLock) {
+                        inFlightJoinRequestIds.remove(reqId)
+                    }
+                }
+            }
+        }
+    }
+
+    fun approveJoinRequestAsNew(
+        request: JoinRequestItem,
+        edited: OwnerJoinApprovalEdit,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val reqId = request.requestId.trim()
+        if (reqId.isNotBlank()) {
+            synchronized(joinApprovalLock) {
+                if (!inFlightJoinRequestIds.add(reqId)) return
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val trimmedRoom = edited.roomNumber.trim()
+                val targetRoom = (edited.selectedRoomId?.let { repository.getRoomById(it) })
+                    ?: repository.getRoomByNumber(trimmedRoom)
+                val canonicalRoomNumber = targetRoom?.roomNumber?.takeIf { it.isNotBlank() } ?: trimmedRoom
+                val todayStr = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date())
+                val resolvedMoveIn = edited.moveInDate.trim().ifBlank { todayStr }
+                val resolvedPaid = edited.securityPaid.coerceAtLeast(0.0)
+                val resolvedAgreed = edited.totalSecurityAgreed.coerceAtLeast(0.0)
+                val balanceRemaining = (resolvedAgreed - resolvedPaid).coerceAtLeast(0.0)
+
+                val newRenter = RenterEntity(
+                    fullName = edited.fullName.trim().ifBlank { request.renterName.ifBlank { "Tenant" } },
+                    mobileNumber = edited.mobileNumber.trim().ifBlank { request.renterPhone },
+                    emergencyContact = edited.emergencyContact?.trim()?.ifBlank { null },
+                    photoUri = edited.photoUri?.takeIf { it.isNotBlank() },
+                    meterPhotoUri = edited.meterPhotoUri?.takeIf { it.isNotBlank() },
+                    roomId = targetRoom?.id,
+                    roomNumber = canonicalRoomNumber,
+                    monthlyRent = edited.monthlyRent,
+                    moveInDate = resolvedMoveIn,
+                    totalSecurityAgreed = resolvedAgreed,
+                    securityPaid = resolvedPaid,
+                    securityPaidDate = edited.securityPaidDate.trim().ifBlank { resolvedMoveIn },
+                    securityPromiseDate = if (balanceRemaining > 0) edited.securityPromiseDate?.trim()?.ifBlank { null } else null,
+                    initialElectricityMeter = edited.initialElectricityMeter.coerceAtLeast(0.0),
+                    electricityUnitRate = edited.unitRate,
+                    fixedWaterCharge = edited.waterCharge,
+                    rentCycleType = edited.rentCycleType.ifBlank { "MONTH_1ST" },
+                    tenantCategory = RenterKycUtils.normalizeTenantCategory(edited.tenantCategory),
+                    totalFamilyMembers = edited.totalFamilyMembers.coerceAtLeast(1),
+                    roommatesInfo = edited.roommatesInfo?.takeIf { it.isNotBlank() },
+                    familyAadharNumber = edited.familyAadharNumber?.filter { it.isDigit() }?.ifBlank { null },
+                    familyAadharPhotoUri = edited.familyAadharPhotoUri?.takeIf { it.isNotBlank() },
+                    familyAadharBackPhotoUri = edited.familyAadharBackPhotoUri?.takeIf { it.isNotBlank() },
+                    villageStreet = edited.villageStreet.trim(),
+                    postOffice = edited.postOffice.trim(),
+                    policeStation = edited.policeStation.trim(),
+                    district = edited.district.trim(),
+                    stateName = edited.stateName.trim(),
+                    pincode = edited.pincode.filter { it.isDigit() }.trim(),
+                    status = "ACTIVE",
+                    linkedRenterUid = request.renterUid,
+                    linkedRenterEmail = request.renterEmail,
+                    linkStatus = "ACTIVE"
+                )
+                val generatedId = repository.addRenter(newRenter)
+                var finalRenter = repository.getRenterById(generatedId.toInt())
+                    ?: newRenter.copy(id = generatedId.toInt())
+                firestoreSync.pushRenter(finalRenter)
+
+                if (finalRenter.securityPaid > 0) {
+                    val latestPayment = repository.getLatestPayment()
+                    if (latestPayment != null && latestPayment.renterId == finalRenter.id) {
+                        firestoreSync.pushPayment(latestPayment)
+                    }
+                }
+
+                // Upload local document/profile files to Cloud Storage if available
+                val user = currentUser.value
+                if (user != null && !user.isGuest) {
+                    var photo = finalRenter.photoUri
+                    var aadhar = finalRenter.familyAadharPhotoUri
+                    var aadharBack = finalRenter.familyAadharBackPhotoUri
+                    var meter = finalRenter.meterPhotoUri
+                    var modified = false
+
+                    if (!photo.isNullOrBlank() && !photo.startsWith("http") && !RenterKycUtils.isAvatarKey(photo)) {
+                        val uploaded = storageRepository.uploadRenterDocument(user.uid, finalRenter.id, "profile", photo)
+                        if (!uploaded.isNullOrBlank() && uploaded != photo) {
+                            photo = uploaded
+                            modified = true
+                        }
+                    }
+                    if (!aadhar.isNullOrBlank() && !aadhar.startsWith("http")) {
+                        val uploaded = storageRepository.uploadRenterDocument(user.uid, finalRenter.id, "aadhar", aadhar)
+                        if (!uploaded.isNullOrBlank() && uploaded != aadhar) {
+                            aadhar = uploaded
+                            modified = true
+                        }
+                    }
+                    if (!aadharBack.isNullOrBlank() && !aadharBack.startsWith("http")) {
+                        val uploaded = storageRepository.uploadRenterDocument(user.uid, finalRenter.id, "aadhar_back", aadharBack)
+                        if (!uploaded.isNullOrBlank() && uploaded != aadharBack) {
+                            aadharBack = uploaded
+                            modified = true
+                        }
+                    }
+                    if (!meter.isNullOrBlank() && !meter.startsWith("http")) {
+                        val uploaded = storageRepository.uploadRenterDocument(user.uid, finalRenter.id, "meter", meter)
+                        if (!uploaded.isNullOrBlank() && uploaded != meter) {
+                            meter = uploaded
+                            modified = true
+                        }
+                    }
+                    if (modified) {
+                        finalRenter = finalRenter.copy(
+                            photoUri = photo,
+                            familyAadharPhotoUri = aadhar,
+                            familyAadharBackPhotoUri = aadharBack,
+                            meterPhotoUri = meter
+                        )
+                        repository.updateRenter(finalRenter)
+                        firestoreSync.pushRenter(finalRenter)
+                    }
+                }
+
+                val updatedRoom = (finalRenter.roomId?.let { repository.getRoomById(it) })
+                    ?: repository.getRoomByNumber(finalRenter.roomNumber)
+                if (updatedRoom != null) {
+                    firestoreSync.pushRoom(updatedRoom)
+                }
+
+                firestoreSync.approveJoinRequest(
+                    request = request,
+                    renterId = finalRenter.id,
+                    roomNumber = finalRenter.roomNumber,
+                    ownerName = _landlordName.value,
+                    approvedRenterName = finalRenter.fullName
+                )
+                onComplete?.invoke(true, "${finalRenter.fullName} approved for Room ${finalRenter.roomNumber}")
+            } catch (e: Exception) {
+                onComplete?.invoke(false, e.localizedMessage ?: "Failed to approve tenant")
+            } finally {
+                if (reqId.isNotBlank()) {
+                    synchronized(joinApprovalLock) {
+                        inFlightJoinRequestIds.remove(reqId)
+                    }
+                }
+            }
+        }
+    }
+
+    fun rejectJoinRequest(
+        request: JoinRequestItem,
+        reason: String,
+        onComplete: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            firestoreSync.rejectJoinRequest(request.requestId, reason)
+            onComplete?.invoke()
+        }
+    }
+
+    fun approveMeterSubmissionAsBill(
+        submission: MeterSubmissionItem,
+        billType: String, // "COMBINED" or "UTILITY_ONLY"
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val subId = submission.submissionId.trim()
+        if (subId.isBlank()) {
+            onComplete?.invoke(false, "Invalid meter submission ID")
+            return
+        }
+
+        // Synchronous guard prevents rapid double-taps or repeated clicks while approval is in flight
+        synchronized(meterApprovalLock) {
+            if (handledMeterSubmissionIds.contains(subId) || !inFlightMeterSubmissionIds.add(subId)) {
+                return
+            }
+            _processingMeterSubmissionIds.value = inFlightMeterSubmissionIds.toSet()
+        }
+
+        viewModelScope.launch {
+            var claimedOnCloud = false
+            var billCreatedLocally = false
+            try {
+                // 1. Check local database first for an already generated bill for this submission
+                val existingLocalBill = repository.getBillBySubmissionId(subId)
+                if (existingLocalBill != null) {
+                    handledMeterSubmissionIds.add(subId)
+                    firestoreSync.approveMeterSubmission(subId, existingLocalBill.id)
+                    onComplete?.invoke(true, "Bill already generated for ${existingLocalBill.renterName}")
+                    return@launch
+                }
+
+                // 2. Atomically claim submission on Firestore so slow updates or multiple devices cannot double-bill
+                when (val claim = firestoreSync.claimMeterSubmissionForApproval(subId)) {
+                    is MeterSubmissionClaimResult.AlreadyApproved -> {
+                        handledMeterSubmissionIds.add(subId)
+                        firestoreSync.optimisticallyRemovePendingMeterSubmission(subId)
+                        onComplete?.invoke(false, "This meter reading was already approved")
+                        return@launch
+                    }
+                    is MeterSubmissionClaimResult.AlreadyRejected -> {
+                        handledMeterSubmissionIds.add(subId)
+                        firestoreSync.optimisticallyRemovePendingMeterSubmission(subId)
+                        onComplete?.invoke(false, "This meter reading was already rejected")
+                        return@launch
+                    }
+                    is MeterSubmissionClaimResult.AlreadyProcessing -> {
+                        onComplete?.invoke(false, "Approval is already in progress. Please wait")
+                        return@launch
+                    }
+                    is MeterSubmissionClaimResult.Claimed -> {
+                        claimedOnCloud = true
+                    }
+                    is MeterSubmissionClaimResult.OfflineOrError -> {
+                        // Local in-flight lock + Room submissionId check still prevent duplicates offline
+                        claimedOnCloud = false
+                    }
+                }
+
+                val allRentersList = allRenters.value
+                val targetRenter = repository.getRenterById(submission.renterId)
+                    ?: allRentersList.firstOrNull {
+                        it.status == "ACTIVE" && submission.renterUid.isNotBlank() && it.linkedRenterUid == submission.renterUid
+                    }
+                    ?: allRentersList.firstOrNull {
+                        it.status == "ACTIVE" && it.roomNumber.equals(submission.roomNumber, ignoreCase = true)
+                    }
+
+                if (targetRenter == null) {
+                    if (claimedOnCloud) firestoreSync.releaseMeterSubmissionClaim(subId)
+                    onComplete?.invoke(false, "Matching active renter not found for Room ${submission.roomNumber}")
+                    return@launch
+                }
+
+                val app = getApplication<Application>()
+                val cleanMonth = submission.billMonthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
+                var resolvedMeterPhotoUri: String? = null
+                val rawPhoto = submission.meterPhotoBase64OrUri
+                if (!rawPhoto.isNullOrBlank()) {
+                    val meterDir = File(app.filesDir, "meter_photos").apply { mkdirs() }
+                    val targetFile = File(meterDir, "meter_bill_${targetRenter.id}_${cleanMonth}.jpg")
+                    if (rawPhoto.startsWith("data:") || rawPhoto.contains("base64,")) {
+                        val decodedUri = FileCompressionUtils.base64DataUrlToLocalFileUri(
+                            app,
+                            rawPhoto,
+                            "meter_bill_${targetRenter.id}_${cleanMonth}"
+                        )
+                        if (!decodedUri.isNullOrBlank() && decodedUri.startsWith("file://")) {
+                            val srcFile = File(android.net.Uri.parse(decodedUri).path ?: "")
+                            if (srcFile.exists() && srcFile.length() > 0) {
+                                srcFile.copyTo(targetFile, overwrite = true)
+                                resolvedMeterPhotoUri = android.net.Uri.fromFile(targetFile).toString()
+                            } else {
+                                resolvedMeterPhotoUri = decodedUri
+                            }
+                        } else {
+                            resolvedMeterPhotoUri = decodedUri
+                        }
+                    } else if (rawPhoto.startsWith("file://")) {
+                        val srcFile = File(android.net.Uri.parse(rawPhoto).path ?: "")
+                        if (srcFile.exists() && srcFile.length() > 0) {
+                            srcFile.copyTo(targetFile, overwrite = true)
+                            resolvedMeterPhotoUri = android.net.Uri.fromFile(targetFile).toString()
+                        } else {
+                            resolvedMeterPhotoUri = rawPhoto
+                        }
+                    } else {
+                        resolvedMeterPhotoUri = rawPhoto
+                    }
+                }
+
+                val prevMeter = submission.previousReading
+                val currMeter = submission.currentReading
+                val units = (currMeter - prevMeter).coerceAtLeast(0.0)
+                val unitRate = if (submission.unitRate > 0) submission.unitRate else targetRenter.electricityUnitRate
+                val elecCost = if (submission.calculatedElectricityCost > 0) {
+                    submission.calculatedElectricityCost
+                } else {
+                    units * unitRate
+                }
+                val waterCharge = if (submission.fixedWaterCharge > 0) {
+                    submission.fixedWaterCharge
+                } else if (targetRenter.isUtilitiesEnabled) {
+                    targetRenter.fixedWaterCharge
+                } else {
+                    0.0
+                }
+                val finalBillMonth = submission.billMonthYear.ifBlank {
+                    SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date())
+                }
+                val periodResult = RentBillingUtils.calculateBillingPeriod(targetRenter, finalBillMonth)
+                val rentAmount = if (billType == "COMBINED") periodResult.calculatedRent else 0.0
+                val grossTotal = rentAmount + elecCost + waterCharge
+                val billingPeriodStr = if (billType == "UTILITY_ONLY") {
+                    "Reading: ${"%.1f".format(prevMeter)} → ${"%.1f".format(currMeter)} (${"%.1f".format(units)} units)"
+                } else {
+                    periodResult.periodDisplay
+                }
+
+                val billToCreate = BillEntity(
+                    renterId = targetRenter.id,
+                    renterName = targetRenter.fullName,
+                    roomNumber = targetRenter.roomNumber,
+                    billMonthYear = finalBillMonth,
+                    rentAmount = rentAmount,
+                    previousElectricityMeter = prevMeter,
+                    currentElectricityMeter = currMeter,
+                    electricityUnits = units,
+                    electricityCost = elecCost,
+                    waterCharge = waterCharge,
+                    otherCharge = 0.0,
+                    otherNote = submission.note,
+                    totalBillAmount = grossTotal,
+                    dueDate = "10 $finalBillMonth",
+                    billingPeriod = billingPeriodStr,
+                    billType = billType,
+                    meterPhotoUri = resolvedMeterPhotoUri,
+                    generatedBy = "RENTER",
+                    submissionId = subId
+                )
+
+                val generatedBillId = repository.generateBill(billToCreate).toInt()
+                billCreatedLocally = true
+                handledMeterSubmissionIds.add(subId)
+
+                val finalBill = repository.getBillById(generatedBillId) ?: billToCreate.copy(id = generatedBillId)
+                firestoreSync.pushBill(finalBill)
+
+                val updatedRenter = repository.getRenterById(targetRenter.id)
+                if (updatedRenter != null) {
+                    firestoreSync.pushRenter(updatedRenter)
+                }
+
+                // Mark Firestore submission APPROVED immediately before any optional Drive upload
+                firestoreSync.approveMeterSubmission(subId, generatedBillId)
+                onComplete?.invoke(true, "Official bill generated for ${targetRenter.fullName}")
+
+                // Upload meter photo to Google Drive asynchronously so it never delays approval state
+                if (!resolvedMeterPhotoUri.isNullOrBlank() &&
+                    (appPreferences.isGoogleDriveSyncEnabled || googleDriveRepo.hasDrivePermission.value)
+                ) {
+                    viewModelScope.launch {
+                        try {
+                            googleDriveRepo.uploadRenterDocumentToDrive(
+                                activity = null,
+                                docType = "meter_bill_${finalBill.billMonthYear.replace("\\s+".toRegex(), "_")}",
+                                renterName = finalBill.renterName,
+                                roomNumber = finalBill.roomNumber,
+                                localUriString = resolvedMeterPhotoUri,
+                                replaceExisting = true
+                            )
+                        } catch (_: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                if (claimedOnCloud && !billCreatedLocally) {
+                    firestoreSync.releaseMeterSubmissionClaim(subId)
+                }
+                onComplete?.invoke(false, e.localizedMessage ?: "Failed to generate bill")
+            } finally {
+                synchronized(meterApprovalLock) {
+                    inFlightMeterSubmissionIds.remove(subId)
+                    _processingMeterSubmissionIds.value = inFlightMeterSubmissionIds.toSet()
+                }
+            }
+        }
+    }
+
+    fun rejectMeterSubmission(
+        submission: MeterSubmissionItem,
+        reason: String,
+        onComplete: (() -> Unit)? = null
+    ) {
+        val subId = submission.submissionId.trim()
+        if (subId.isNotBlank()) {
+            handledMeterSubmissionIds.add(subId)
+        }
+        viewModelScope.launch {
+            firestoreSync.rejectMeterSubmission(subId, reason)
+            onComplete?.invoke()
+        }
     }
 
     fun setGoogleDriveSyncEnabled(enabled: Boolean) {
@@ -723,20 +1757,77 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetWelcomeForTesting() {
-        appPreferences.hasCompletedWelcome = false
-        _hasCompletedWelcome.value = false
+    fun setNotificationsEnabled(enabled: Boolean) {
+        appPreferences.notificationsEnabled = enabled
+        _notificationsEnabled.value = enabled
+        RentNotificationScheduler.scheduleWorkers(getApplication())
+    }
+
+    fun setDailyDueRemindersEnabled(enabled: Boolean) {
+        appPreferences.dailyDueRemindersEnabled = enabled
+        _dailyDueRemindersEnabled.value = enabled
+        RentNotificationScheduler.scheduleWorkers(getApplication())
+    }
+
+    fun hasAskedNotificationPermission(): Boolean = appPreferences.hasAskedNotificationPermission
+
+    fun markNotificationPermissionAsked() {
+        appPreferences.hasAskedNotificationPermission = true
+    }
+
+    fun handleNotificationIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+        val target = intent.getStringExtra(SystemNotificationHelper.EXTRA_NOTIFICATION_TARGET)
+            ?.takeIf { it.isNotBlank() } ?: return
+        val renterId = intent.getIntExtra(SystemNotificationHelper.EXTRA_NOTIFICATION_RENTER_ID, -1)
+            .takeIf { it > 0 }
+        _pendingNotificationRenterId.value = renterId
+        _pendingNotificationTarget.value = target
+        intent.removeExtra(SystemNotificationHelper.EXTRA_NOTIFICATION_TARGET)
+        intent.removeExtra(SystemNotificationHelper.EXTRA_NOTIFICATION_RENTER_ID)
+    }
+
+    fun clearPendingNotificationTarget() {
+        _pendingNotificationTarget.value = null
+        _pendingNotificationRenterId.value = null
+    }
+
+    fun sendTestSystemNotification(): Boolean {
+        return SystemNotificationHelper.sendTestNotification(getApplication(), _userRole.value)
+    }
+
+    fun refreshNotificationSchedule() {
+        SystemNotificationHelper.ensureNotificationChannels(getApplication())
+        RentNotificationScheduler.scheduleWorkers(getApplication())
     }
 
     fun signOut() {
         viewModelScope.launch {
             firestoreSync.stopSync()
+            firestoreSync.stopRenterPortalSync()
             repository.clearAllData()
             _landlordName.value = "My Property"
             _landlordPhotoUrl.value = ""
             appPreferences.landlordName = "My Property"
             appPreferences.landlordPhotoUrl = ""
             appPreferences.lastActiveUserId = null
+
+            // Reset local onboarding/role/code state so a new Gmail account resolves fresh from Firestore
+            // (Cloud users/{uid} role & propertyCode remain preserved so same-account re-login restores everything)
+            _hasCompletedWelcome.value = false
+            appPreferences.hasCompletedWelcome = false
+            _userRole.value = "OWNER"
+            appPreferences.userRole = "OWNER"
+            _renterPhone.value = ""
+            appPreferences.renterPhone = ""
+            _ownerPropertyCode.value = ""
+            appPreferences.ownerPropertyCode = ""
+            _isCheckingAccountRole.value = false
+            synchronized(meterApprovalLock) {
+                inFlightMeterSubmissionIds.clear()
+                _processingMeterSubmissionIds.value = emptySet()
+            }
+            handledMeterSubmissionIds.clear()
 
             // Completely wipe local cached photos to prevent cross-account leak
             try {
@@ -747,8 +1838,93 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
             // Reset Google Drive session and tokens
             googleDriveRepo.resetDriveSession()
+            _isGoogleDriveSyncEnabled.value = false
+            NotificationStateStore(getApplication()).clearAll()
 
             AuthManager.getInstance().signOut()
+        }
+    }
+
+    fun deleteAccount(
+        activityContext: android.content.Context? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (_isDeletingAccount.value) return
+        viewModelScope.launch {
+            _isDeletingAccount.value = true
+            try {
+                val user = currentUser.value
+                val currentCode = _ownerPropertyCode.value
+                val linkedUids = allRenters.value.mapNotNull { it.linkedRenterUid }
+
+                if (user != null && !user.isGuest) {
+                    val authManager = AuthManager.getInstance()
+                    // Verify fresh Google re-authentication BEFORE deleting any cloud storage or Firestore data
+                    val recentAuthResult = authManager.ensureRecentAuthForDeletion(activityContext)
+                    if (recentAuthResult.isFailure) {
+                        val err = recentAuthResult.exceptionOrNull()?.localizedMessage
+                            ?: "Please verify your Google Sign-In to delete this account."
+                        onResult(false, err)
+                        return@launch
+                    }
+
+                    storageRepository.deleteAllUserStorageFiles(user.uid)
+                    firestoreSync.deleteRenterCloudData(user.uid)
+                    firestoreSync.deleteAllUserCloudData(
+                        userId = user.uid,
+                        propertyCode = currentCode,
+                        linkedRenterUids = linkedUids
+                    )
+
+                    val authDeleteResult = authManager.deleteCurrentAccount(activityContext)
+                    if (authDeleteResult.isFailure) {
+                        val err = authDeleteResult.exceptionOrNull()?.localizedMessage
+                            ?: "Please verify your Google Sign-In to delete this account."
+                        onResult(false, err)
+                        return@launch
+                    }
+                } else {
+                    firestoreSync.stopSync()
+                    firestoreSync.stopRenterPortalSync()
+                    AuthManager.getInstance().signOut()
+                }
+
+                // Wipe all local Room tables, cached media, Drive session, and SharedPreferences
+                repository.clearAllData()
+                try {
+                    val app = getApplication<Application>()
+                    File(app.filesDir, "meter_photos").deleteRecursively()
+                    File(app.filesDir, "synced_renter_docs").deleteRecursively()
+                } catch (_: Exception) {}
+
+                googleDriveRepo.resetDriveSession()
+                appPreferences.clearAllPreferences()
+                NotificationStateStore(getApplication()).clearAll()
+                RentNotificationScheduler.cancelAll(getApplication())
+
+                val wasHindi = _selectedLanguage.value == "HI"
+                _hasCompletedWelcome.value = false
+                _selectedLanguage.value = "EN"
+                _appThemeMode.value = "LIGHT"
+                _userRole.value = "OWNER"
+                _renterPhone.value = ""
+                _landlordName.value = "Owner"
+                _landlordPhotoUrl.value = "avatar_1"
+                _landlordUpiId.value = ""
+                _ownerPropertyCode.value = ""
+                _isGoogleDriveSyncEnabled.value = false
+                _notificationsEnabled.value = true
+                _dailyDueRemindersEnabled.value = true
+
+                onResult(
+                    true,
+                    if (wasHindi) "अकाउंट और सारा डेटा डिलीट हो गया।" else "Account and all data permanently deleted."
+                )
+            } catch (e: Exception) {
+                onResult(false, e.localizedMessage ?: "Failed to delete account")
+            } finally {
+                _isDeletingAccount.value = false
+            }
         }
     }
 }

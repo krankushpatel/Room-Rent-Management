@@ -103,4 +103,29 @@ class FirebaseStorageRepository(private val context: Context) {
             localUriString
         }
     }
+
+    suspend fun deleteAllUserStorageFiles(userId: String) = withContext(Dispatchers.IO) {
+        val storageInstance = storage ?: return@withContext
+        if (userId.isBlank()) return@withContext
+        try {
+            val rootRef = storageInstance.reference.child("landlords").child(userId)
+            deleteStorageFolderRecursively(rootRef)
+        } catch (e: Exception) {
+            Log.w("FirebaseStorage", "Storage cleanup skipped: ${e.message}")
+        }
+    }
+
+    private suspend fun deleteStorageFolderRecursively(ref: com.google.firebase.storage.StorageReference) {
+        try {
+            val listResult = ref.listAll().await()
+            for (item in listResult.items) {
+                try {
+                    item.delete().await()
+                } catch (_: Exception) {}
+            }
+            for (prefix in listResult.prefixes) {
+                deleteStorageFolderRecursively(prefix)
+            }
+        } catch (_: Exception) {}
+    }
 }

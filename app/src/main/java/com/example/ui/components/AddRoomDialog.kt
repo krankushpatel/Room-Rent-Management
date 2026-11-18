@@ -47,12 +47,16 @@ private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
 fun AddRoomDialog(
     roomToEdit: RoomEntity? = null,
     existingRooms: List<RoomEntity> = emptyList(),
+    selectedLanguage: String = "EN",
     onDismiss: () -> Unit,
     onSaveRoom: (roomNumber: String, floor: String, rent: Double, water: Double, electricityRate: Double) -> Unit,
     onDeleteRoom: ((RoomEntity) -> Unit)? = null
 ) {
+    val isHindi = selectedLanguage == "HI"
     var roomNumber by remember(roomToEdit) { mutableStateOf(roomToEdit?.roomNumber ?: "") }
-    var floor by remember(roomToEdit) { mutableStateOf(roomToEdit?.floor ?: "1st Floor") }
+    var floor by remember(roomToEdit) {
+        mutableStateOf(roomToEdit?.floor ?: if (isHindi) "पहली मंजिल" else "1st Floor")
+    }
     var rentText by remember(roomToEdit) {
         mutableStateOf(roomToEdit?.defaultMonthlyRent?.let { if (it == 0.0) "" else "%.0f".format(it) } ?: "5000")
     }
@@ -94,14 +98,22 @@ fun AddRoomDialog(
                                 tint = Color.White
                             )
                             Text(
-                                text = if (roomToEdit != null) "Edit Room Details" else "Add New Room",
+                                text = if (roomToEdit != null) {
+                                    if (isHindi) "कमरे का विवरण बदलें" else "Edit Room Details"
+                                } else {
+                                    if (isHindi) "नया कमरा जोड़ें" else "Add New Room"
+                                },
                                 color = Color.White,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = if (isHindi) "बंद करें" else "Close",
+                                tint = Color.White
+                            )
                         }
                     }
                 }
@@ -140,8 +152,8 @@ fun AddRoomDialog(
                     OutlinedTextField(
                         value = roomNumber,
                         onValueChange = { roomNumber = it },
-                        label = { Text("Room No / Title *") },
-                        placeholder = { Text("e.g. Room 105") },
+                        label = { Text(if (isHindi) "कमरा नंबर / नाम *" else "Room No / Title *") },
+                        placeholder = { Text(if (isHindi) "जैसे: Room 105" else "e.g. Room 105") },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         singleLine = true,
@@ -152,8 +164,8 @@ fun AddRoomDialog(
                     OutlinedTextField(
                         value = floor,
                         onValueChange = { floor = it },
-                        label = { Text("Floor / Location") },
-                        placeholder = { Text("e.g. 2nd Floor") },
+                        label = { Text(if (isHindi) "मंजिल / स्थान" else "Floor / Location") },
+                        placeholder = { Text(if (isHindi) "जैसे: दूसरी मंजिल" else "e.g. 2nd Floor") },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         singleLine = true,
@@ -165,7 +177,7 @@ fun AddRoomDialog(
                         OutlinedTextField(
                             value = rentText,
                             onValueChange = { rentText = it },
-                            label = { Text("Default Rent (₹)") },
+                            label = { Text(if (isHindi) "मासिक किराया (₹)" else "Default Rent (₹)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
@@ -177,7 +189,7 @@ fun AddRoomDialog(
                         OutlinedTextField(
                             value = waterText,
                             onValueChange = { waterText = it },
-                            label = { Text("Water (₹)") },
+                            label = { Text(if (isHindi) "पानी बिल (₹)" else "Water (₹)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
@@ -190,7 +202,7 @@ fun AddRoomDialog(
                     OutlinedTextField(
                         value = electricityRateText,
                         onValueChange = { electricityRateText = it },
-                        label = { Text("Electricity Rate (₹/unit)") },
+                        label = { Text(if (isHindi) "बिजली दर (₹/यूनिट)" else "Electricity Rate (₹/unit)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
@@ -205,17 +217,23 @@ fun AddRoomDialog(
                     ) {
                         OutlinedButton(
                             onClick = onDismiss,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Cancel", color = Slate800)
+                            Text(if (isHindi) "रद्द करें" else "Cancel", color = Slate800)
                         }
                         Button(
                             onClick = {
                                 if (errorMessage == "SAVING") return@Button
                                 val trimmedRoom = roomNumber.trim()
                                 if (trimmedRoom.isBlank()) {
-                                    errorMessage = "Please enter room number / title"
+                                    errorMessage = if (isHindi) {
+                                        "कृपया कमरा नंबर / नाम दर्ज करें"
+                                    } else {
+                                        "Please enter room number / title"
+                                    }
                                     return@Button
                                 }
                                 val isDuplicate = existingRooms.any {
@@ -223,7 +241,11 @@ fun AddRoomDialog(
                                     it.roomNumber.trim().equals(trimmedRoom, ignoreCase = true)
                                 }
                                 if (isDuplicate) {
-                                    errorMessage = "Room '$trimmedRoom' already exists! Please enter a unique room number."
+                                    errorMessage = if (isHindi) {
+                                        "कमरा '$trimmedRoom' पहले से मौजूद है! कृपया नया नंबर लिखें।"
+                                    } else {
+                                        "Room '$trimmedRoom' already exists! Please enter a unique room number."
+                                    }
                                     return@Button
                                 }
                                 errorMessage = "SAVING"
@@ -234,12 +256,18 @@ fun AddRoomDialog(
                                 onSaveRoom(trimmedRoom, floor.trim(), rent, water, rate)
                             },
                             enabled = errorMessage != "SAVING",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
                         ) {
                             Text(
-                                text = if (errorMessage == "SAVING") "Saving..." else if (roomToEdit != null) "Update Room" else "Add Room",
+                                text = when {
+                                    errorMessage == "SAVING" -> if (isHindi) "सहेजा जा रहा..." else "Saving..."
+                                    roomToEdit != null -> if (isHindi) "अपडेट करें" else "Update Room"
+                                    else -> if (isHindi) "कमरा जोड़ें" else "Add Room"
+                                },
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
@@ -255,19 +283,26 @@ fun AddRoomDialog(
 
                         OutlinedButton(
                             onClick = { showDeleteConfirmDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = RentDueRed),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCA5A5))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete Room",
+                                contentDescription = if (isHindi) "कमरा हटाएं" else "Delete Room",
                                 tint = RentDueRed,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Delete Room", color = RentDueRed, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(
+                                text = if (isHindi) "कमरा हटाएं (Delete Room)" else "Delete Room",
+                                color = RentDueRed,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                 }
@@ -280,14 +315,22 @@ fun AddRoomDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = {
                 Text(
-                    text = "Delete Room '${roomToEdit.roomNumber}'?",
+                    text = if (isHindi) {
+                        "कमरा '${roomToEdit.roomNumber}' हटाएं?"
+                    } else {
+                        "Delete Room '${roomToEdit.roomNumber}'?"
+                    },
                     fontWeight = FontWeight.Bold,
                     color = Slate900
                 )
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete this room? This action cannot be undone.",
+                    text = if (isHindi) {
+                        "क्या आप वाकई इस कमरे को हटाना चाहते हैं? यह क्रिया पूर्ववत नहीं की जा सकती।"
+                    } else {
+                        "Are you sure you want to delete this room? This action cannot be undone."
+                    },
                     color = Slate700,
                     fontSize = 14.sp
                 )
@@ -300,12 +343,16 @@ fun AddRoomDialog(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RentDueRed)
                 ) {
-                    Text("Yes, Delete Room", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isHindi) "हाँ, कमरा हटाएं" else "Yes, Delete Room",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showDeleteConfirmDialog = false }) {
-                    Text("Cancel", color = Slate800)
+                    Text(if (isHindi) "रद्द करें" else "Cancel", color = Slate800)
                 }
             }
         )

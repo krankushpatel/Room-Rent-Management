@@ -13,11 +13,14 @@ import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,14 +41,21 @@ fun SettingsDialog(
     onLanguageSelect: (String) -> Unit,
     isGoogleDriveEnabled: Boolean = true,
     onToggleGoogleDrive: (Boolean) -> Unit = {},
+    notificationsEnabled: Boolean = true,
+    onToggleNotifications: (Boolean) -> Unit = {},
+    dailyDueRemindersEnabled: Boolean = true,
+    onToggleDailyDueReminders: (Boolean) -> Unit = {},
+    hasSystemNotificationPermission: Boolean = true,
+    onRequestSystemNotificationPermission: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     onBackupToDrive: () -> Unit = {},
-    onResetWelcome: () -> Unit,
     onExportData: () -> Unit = {},
     onClearAllData: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val colors = AppTheme.colors
     val scrollState = rememberScrollState()
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -357,44 +367,165 @@ fun SettingsDialog(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Section 2: Quick Utilities (Welcome Guide & Export Data)
+                // Section: Phone System Notifications
                 Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF8FAFC),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (notificationsEnabled && hasSystemNotificationPermission) {
+                            Color(0xFF3B82F6).copy(alpha = 0.45f)
+                        } else {
+                            Color(0xFFF59E0B).copy(alpha = 0.6f)
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onResetWelcome() }
-                        .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
-                    color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9)
+                        .testTag("settings_notifications_card")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            tint = colors.textMuted
-                        )
-                        Column {
-                            Text(
-                                text = if (selectedLanguage == "HI") "वेलकम स्क्रीन दोबारा देखें" else "View Welcome Guide Again",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (notificationsEnabled && hasSystemNotificationPermission)
+                                                Color(0xFF3B82F6).copy(alpha = 0.15f)
+                                            else
+                                                Color(0xFFF59E0B).copy(alpha = 0.15f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (notificationsEnabled && hasSystemNotificationPermission)
+                                            Icons.Default.NotificationsActive
+                                        else
+                                            Icons.Default.NotificationsOff,
+                                        contentDescription = "Notifications",
+                                        tint = if (notificationsEnabled && hasSystemNotificationPermission)
+                                            Color(0xFF3B82F6)
+                                        else
+                                            Color(0xFFF59E0B),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "फ़ोन नोटिफिकेशन (Push Alerts)" else "Phone Notifications",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (selectedLanguage == "HI")
+                                            "अनुरोध, मीटर फोटो, KYC व किराया अलर्ट"
+                                        else
+                                            "Join requests, meter photos, KYC & rent alerts",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = notificationsEnabled,
+                                onCheckedChange = onToggleNotifications,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF3B82F6)
+                                ),
+                                modifier = Modifier.testTag("settings_notifications_switch")
                             )
-                            Text(
-                                text = if (selectedLanguage == "HI") "पहली बार की गाइड स्क्रीन दोबारा खोलें" else "Re-open initial onboarding guide",
-                                fontSize = 11.sp,
-                                color = colors.textMuted
-                            )
+                        }
+
+                        if (!hasSystemNotificationPermission) {
+                            OutlinedButton(
+                                onClick = onRequestSystemNotificationPermission,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .testTag("settings_enable_notif_permission_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                            ) {
+                                Text(
+                                    text = if (selectedLanguage == "HI") "सिस्टम नोटिफिकेशन अनुमति दें (Allow)" else "Allow System Notifications",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFD97706)
+                                )
+                            }
+                        } else if (notificationsEnabled) {
+                            HorizontalDivider(color = colors.border)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "दैनिक बकाया रिमाइंडर" else "Daily Rent Due Reminders",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "सुबह बकाया किराये व बिल की याद दिलाएं" else "Morning summary for pending rent & cycle bills",
+                                        fontSize = 10.5.sp,
+                                        color = colors.textMuted
+                                    )
+                                }
+                                Switch(
+                                    checked = dailyDueRemindersEnabled,
+                                    onCheckedChange = onToggleDailyDueReminders,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = Color(0xFF22C55E)
+                                    ),
+                                    modifier = Modifier.testTag("settings_daily_reminders_switch")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onSendTestNotification,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .testTag("settings_test_notification_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (selectedLanguage == "HI") "टेस्ट नोटिफिकेशन भेजें" else "Send Test Notification",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Section 3: Export Data
+                // Section 2: Export Data
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -436,6 +567,49 @@ fun SettingsDialog(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Section 3: Clear Local App Data (with confirmation)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showClearConfirmDialog = true }
+                        .border(
+                            1.dp,
+                            Color(0xFFEF4444).copy(alpha = 0.45f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .testTag("settings_clear_all_data_button"),
+                    color = if (colors.isDark) Color(0xFF7F1D1D).copy(alpha = 0.22f) else Color(0xFFFEF2F2)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteForever,
+                            contentDescription = null,
+                            tint = Color(0xFFEF4444)
+                        )
+                        Column {
+                            Text(
+                                text = if (selectedLanguage == "HI") "स्थानीय ऐप डेटा साफ़ करें" else "Clear Local App Data",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDC2626)
+                            )
+                            Text(
+                                text = if (selectedLanguage == "HI") "फ़ोन से सभी स्थानीय कमरे, किरायेदार, बिल व पेमेंट हटाएं" else "Remove all local rooms, renters, bills & logs",
+                                fontSize = 11.sp,
+                                color = if (colors.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // Done Action Button
@@ -459,5 +633,66 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            containerColor = colors.surfaceCard,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFEF4444)
+                )
+            },
+            title = {
+                Text(
+                    text = if (selectedLanguage == "HI") "स्थानीय डेटा साफ़ करें?" else "Clear Local Data?",
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = if (selectedLanguage == "HI") {
+                        "यह इस फ़ोन से सभी कमरे, किरायेदार, बिल, पेमेंट व खर्च हटा देगा। क्लाउड अकाउंट डेटा सुरक्षित रहेगा।"
+                    } else {
+                        "This will clear all rooms, renters, bills, payments, and expenses stored locally on this device."
+                    },
+                    fontSize = 13.sp,
+                    color = colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_confirm_clear_data_button")
+                ) {
+                    Text(
+                        text = if (selectedLanguage == "HI") "हाँ, डेटा साफ़ करें" else "Yes, Clear Data",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearConfirmDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (selectedLanguage == "HI") "रद्द करें" else "Cancel",
+                        color = colors.textPrimary
+                    )
+                }
+            }
+        )
     }
 }

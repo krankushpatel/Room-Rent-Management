@@ -101,11 +101,19 @@ fun BillsScreen(
     }
 
     // Month financial metrics
-    val totalBilled = remember(monthBills) {
+    val totalBilled = remember(monthBills, selectedMonthYear) {
         monthBills.sumOf { bill ->
             val currentCharges = bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge
             val netCurrentCharges = (currentCharges - bill.advanceAdjusted).coerceAtLeast(0.0)
-            if (bill.totalBillAmount > 0.0) bill.totalBillAmount else netCurrentCharges
+            if (selectedMonthYear == "ALL_MONTHS") {
+                if (currentCharges > 0.0 || bill.advanceAdjusted > 0.0) {
+                    netCurrentCharges
+                } else {
+                    (bill.totalBillAmount - bill.previousDueAmount).coerceAtLeast(0.0)
+                }
+            } else {
+                if (bill.totalBillAmount > 0.0) bill.totalBillAmount else netCurrentCharges
+            }
         }
     }
     val totalCollected = remember(monthBills) {
@@ -686,14 +694,36 @@ fun BillsScreen(
                                             )
                                         }
 
+                                        val isPaid = bill.status == "PAID"
+                                        val isPartial = bill.status == "PARTIAL"
+                                        val pillBg = when {
+                                            isPaid -> colors.rentPaidBg
+                                            isPartial -> if (colors.isDark) Color(0xFF78350F).copy(alpha = 0.35f) else Color(0xFFFEF3C7)
+                                            else -> colors.rentDueBg
+                                        }
+                                        val pillBorderColor = when {
+                                            isPaid -> colors.rentPaidBorder
+                                            isPartial -> Color(0xFFF59E0B)
+                                            else -> colors.rentDueBorder
+                                        }
+                                        val pillTextColor = when {
+                                            isPaid -> colors.rentPaidText
+                                            isPartial -> if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                            else -> colors.rentDueText
+                                        }
+                                        val pillLabel = when {
+                                            isPaid -> "✓ PAID"
+                                            isPartial -> "◐ PARTIAL"
+                                            else -> "• DUE"
+                                        }
                                         Surface(
                                             shape = RoundedCornerShape(20.dp),
-                                            color = if (bill.status == "PAID") colors.rentPaidBg else colors.rentDueBg,
-                                            border = if (bill.status == "PAID") androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder) else androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
+                                            color = pillBg,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, pillBorderColor)
                                         ) {
                                             Text(
-                                                text = if (bill.status == "PAID") "✓ PAID" else "• DUE",
-                                                color = if (bill.status == "PAID") colors.rentPaidText else colors.rentDueText,
+                                                text = pillLabel,
+                                                color = pillTextColor,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

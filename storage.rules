@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Owner-scoped tenant documents (profile photos, Aadhaar KYC, meter readings)
+    // Path mirrors FirebaseStorageRepository: landlords/{userId}/renters/{renterId}/{fileName}
+    match /landlords/{userId}/renters/{renterId}/{fileName} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+
+      allow create, update: if request.auth != null &&
+                               request.auth.uid == userId &&
+                               request.resource != null &&
+                               request.resource.size > 0 &&
+                               request.resource.size <= 5 * 1024 * 1024 &&
+                               request.resource.contentType != null &&
+                               request.resource.contentType.matches('image/.*|application/pdf');
+    }
+  }
+}

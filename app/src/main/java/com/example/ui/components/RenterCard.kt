@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
 import com.example.ui.theme.*
+import com.example.util.RenterKycUtils
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -68,19 +69,22 @@ fun RenterCard(
     val renterBills = bills.filter { it.renterId == renter.id }
     val latestBill = renterBills.maxByOrNull { it.createdDate }
     val pendingAdvance = (renter.totalSecurityAgreed - renter.securityPaid).coerceAtLeast(0.0)
-    val rentDue = if (renterBills.isEmpty()) 0.0 else renter.currentDueBalance.coerceAtLeast(0.0)
+    val rentDue = renter.currentDueBalance.coerceAtLeast(0.0)
     val advanceCredit = if (renter.currentDueBalance < 0.0) -renter.currentDueBalance else 0.0
     val totalDue = pendingAdvance + rentDue
     val isDue = totalDue > 0
-    val firstChar = renter.fullName.firstOrNull()?.uppercase() ?: "R"
+    val displayName = renter.fullName.replace(Regex("[\\r\\n]+"), " ").trim().ifBlank { "Renter" }
+    val displayRoom = renter.roomNumber.replace(Regex("[\\r\\n]+"), " ").trim()
+    val firstChar = displayName.firstOrNull()?.uppercase() ?: "R"
 
     val hasAdvanceDue = pendingAdvance > 0
 
     val subText = when {
         hasAdvanceDue && rentDue > 0 -> "Adv + Rent Due"
         hasAdvanceDue -> "Adv Due (₹${pendingAdvance.toInt()})"
-        advanceCredit > 0 -> "Advance Credit Available"
+        advanceCredit > 0 -> "Advance Credit"
         latestBill != null -> formatShortMonthYear(latestBill.billMonthYear)
+        rentDue > 0 -> "Opening Due"
         renterBills.isEmpty() -> "New Renter"
         else -> "Settled"
     }
@@ -113,14 +117,14 @@ fun RenterCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Left: Avatar Circle + Name & Room Number
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     // Avatar Box with FinTech gradient (Rose for Due, Blue for Advance, Emerald for Settled)
@@ -149,7 +153,7 @@ fun RenterCard(
 
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = renter.fullName,
+                            text = displayName,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 17.sp,
                             color = colors.textPrimary,
@@ -157,29 +161,73 @@ fun RenterCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1)
+                                color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1),
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             ) {
                                 Text(
-                                    text = renter.roomNumber.uppercase(),
+                                    text = displayRoom.uppercase(),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                 )
                             }
                             Text(
-                                text = "• ${renter.tenantCategory}",
+                                text = "• ${RenterKycUtils.normalizeTenantCategory(renter.tenantCategory)}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.accentTeal,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
+                            val kycComplete = RenterKycUtils.isRenterKycComplete(renter)
+                            if (!kycComplete) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.18f),
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("renter_kyc_pending_badge_${renter.id}")
+                                ) {
+                                    Text(
+                                        text = "KYC Pending",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFD97706),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                            } else if (renter.linkStatus == "ACTIVE") {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = RentPaidGreen.copy(alpha = 0.16f),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                ) {
+                                    Text(
+                                        text = "KYC ✓",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RentPaidGreen,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -200,6 +248,8 @@ fun RenterCard(
                             color = colors.rentDueText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -214,6 +264,8 @@ fun RenterCard(
                             color = colors.advancePurpleText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -228,6 +280,8 @@ fun RenterCard(
                             color = colors.rentPaidText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
@@ -240,7 +294,9 @@ fun RenterCard(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.textMuted,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

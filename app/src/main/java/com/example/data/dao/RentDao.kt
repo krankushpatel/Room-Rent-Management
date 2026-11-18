@@ -19,7 +19,10 @@ interface RentDao {
     @Query("SELECT * FROM rooms")
     suspend fun getAllRoomsList(): List<RoomEntity>
 
-    @Query("SELECT * FROM rooms WHERE roomNumber = :roomNumber LIMIT 1")
+    @Query("SELECT * FROM rooms WHERE id = :roomId LIMIT 1")
+    suspend fun getRoomById(roomId: Int): RoomEntity?
+
+    @Query("SELECT * FROM rooms WHERE LOWER(TRIM(roomNumber)) = LOWER(TRIM(:roomNumber)) LIMIT 1")
     suspend fun getRoomByNumber(roomNumber: String): RoomEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -30,6 +33,12 @@ interface RentDao {
 
     @Delete
     suspend fun deleteRoom(room: RoomEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM rooms WHERE id = :id)")
+    suspend fun roomExists(id: Int): Boolean
+
+    @Query("DELETE FROM rooms WHERE id = :id")
+    suspend fun deleteRoomById(id: Int)
 
     // RENTERS
     @Query("SELECT * FROM renters ORDER BY roomNumber ASC")
@@ -49,6 +58,12 @@ interface RentDao {
 
     @Delete
     suspend fun deleteRenter(renter: RenterEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM renters WHERE id = :id)")
+    suspend fun renterExists(id: Int): Boolean
+
+    @Query("DELETE FROM renters WHERE id = :id")
+    suspend fun deleteRenterById(id: Int)
 
     // BILLS
     @Query("SELECT * FROM bills ORDER BY createdDate DESC")
@@ -72,6 +87,9 @@ interface RentDao {
     @Query("SELECT * FROM bills WHERE id = :billId LIMIT 1")
     suspend fun getBillById(billId: Int): BillEntity?
 
+    @Query("SELECT * FROM bills WHERE submissionId = :submissionId LIMIT 1")
+    suspend fun getBillBySubmissionId(submissionId: String): BillEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBill(bill: BillEntity): Long
 
@@ -80,6 +98,12 @@ interface RentDao {
 
     @Query("DELETE FROM bills WHERE renterId = :renterId")
     suspend fun deleteBillsForRenter(renterId: Int)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM bills WHERE id = :id)")
+    suspend fun billExists(id: Int): Boolean
+
+    @Query("DELETE FROM bills WHERE id = :id")
+    suspend fun deleteBillById(id: Int)
 
     // PAYMENTS
     @Query("SELECT * FROM payment_logs ORDER BY paymentDate DESC")
@@ -100,6 +124,12 @@ interface RentDao {
     @Query("DELETE FROM payment_logs WHERE renterId = :renterId")
     suspend fun deletePaymentsForRenter(renterId: Int)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM payment_logs WHERE id = :id)")
+    suspend fun paymentExists(id: Int): Boolean
+
+    @Query("DELETE FROM payment_logs WHERE id = :id")
+    suspend fun deletePaymentById(id: Int)
+
     // EXPENSES
     @Query("SELECT * FROM expenses ORDER BY dateMs DESC")
     fun getAllExpenses(): Flow<List<ExpenseEntity>>
@@ -113,6 +143,12 @@ interface RentDao {
     @Delete
     suspend fun deleteExpense(expense: ExpenseEntity)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM expenses WHERE id = :id)")
+    suspend fun expenseExists(id: Int): Boolean
+
+    @Query("DELETE FROM expenses WHERE id = :id")
+    suspend fun deleteExpenseById(id: Int)
+
     // PAST RENTERS
     @Query("SELECT * FROM past_renters ORDER BY endedDateMs DESC")
     fun getAllPastRenters(): Flow<List<PastRenterEntity>>
@@ -125,6 +161,12 @@ interface RentDao {
 
     @Delete
     suspend fun deletePastRenter(pastRenter: PastRenterEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM past_renters WHERE id = :id)")
+    suspend fun pastRenterExists(id: Int): Boolean
+
+    @Query("DELETE FROM past_renters WHERE id = :id")
+    suspend fun deletePastRenterById(id: Int)
 
     @Query("DELETE FROM past_renters")
     suspend fun deleteAllPastRenters()

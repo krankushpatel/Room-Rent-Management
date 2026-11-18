@@ -1,6 +1,7 @@
 package com.example.util
 
 import com.example.data.model.BillEntity
+import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.RenterEntity
 import java.text.SimpleDateFormat
 import java.util.*
@@ -39,33 +40,81 @@ object RentBillingUtils {
         6 to "Jul", 7 to "Aug", 8 to "Sep", 9 to "Oct", 10 to "Nov", 11 to "Dec"
     )
 
+    private val HINDI_MONTH_REPLACEMENTS = listOf(
+        "जनवरी" to "Jan",
+        "फ़रवरी" to "Feb",
+        "फरवरी" to "Feb",
+        "मार्च" to "Mar",
+        "अप्रैल" to "Apr",
+        "मई" to "May",
+        "जून" to "Jun",
+        "जुलाई" to "Jul",
+        "अगस्त" to "Aug",
+        "सितंबर" to "Sep",
+        "सितम्बर" to "Sep",
+        "अक्टूबर" to "Oct",
+        "अक्तूबर" to "Oct",
+        "नवंबर" to "Nov",
+        "नवम्बर" to "Nov",
+        "दिसंबर" to "Dec",
+        "दिसम्बर" to "Dec"
+    )
+
+    private fun normalizeLocalizedDateText(raw: String): String {
+        var normalized = raw.trim()
+        // Convert Devanagari digits (०-९) to ASCII digits (0-9)
+        val sb = StringBuilder(normalized.length)
+        for (ch in normalized) {
+            if (ch in '०'..'९') {
+                sb.append(('0'.code + (ch.code - '०'.code)).toChar())
+            } else {
+                sb.append(ch)
+            }
+        }
+        normalized = sb.toString()
+        for ((hiMonth, enMonth) in HINDI_MONTH_REPLACEMENTS) {
+            if (normalized.contains(hiMonth)) {
+                normalized = normalized.replace(hiMonth, enMonth)
+            }
+        }
+        return normalized
+    }
+
     /**
-     * Parse moveInDate string into Calendar object.
-     * Supports: "15 Aug 2026", "2026-08-15", "15/08/2026", "15-08-2026"
+     * Parse moveInDate string into Calendar object, or null if blank / invalid.
+     * Supports: "15 Aug 2026", "15 August 2026", "2026-08-15", "15/08/2026", "15-08-2026", plus legacy Hindi month names.
      */
-    fun parseDate(dateStr: String): Calendar {
-        val cal = Calendar.getInstance()
-        if (dateStr.isBlank()) return cal
+    fun parseDate(dateStr: String): Calendar? {
+        if (dateStr.isBlank()) return null
+
+        val trimmed = dateStr.trim()
+        val normalized = normalizeLocalizedDateText(trimmed)
+        val candidates = if (normalized != trimmed) listOf(trimmed, normalized) else listOf(trimmed)
 
         val formats = listOf(
             "dd MMM yyyy", "d MMM yyyy",
+            "dd MMMM yyyy", "d MMMM yyyy",
             "yyyy-MM-dd",
             "dd/MM/yyyy", "d/M/yyyy",
             "dd-MM-yyyy", "d-M-yyyy"
         )
+        val locales = listOf(Locale.ENGLISH, Locale("hi", "IN"))
 
-        for (fmt in formats) {
-            try {
-                val sdf = SimpleDateFormat(fmt, Locale.ENGLISH)
-                sdf.isLenient = false
-                val date = sdf.parse(dateStr.trim())
-                if (date != null) {
-                    cal.time = date
-                    return cal
+        for (candidate in candidates) {
+            for (locale in locales) {
+                for (fmt in formats) {
+                    try {
+                        val sdf = SimpleDateFormat(fmt, locale)
+                        sdf.isLenient = false
+                        val date = sdf.parse(candidate)
+                        if (date != null) {
+                            return Calendar.getInstance().apply { time = date }
+                        }
+                    } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {}
+            }
         }
-        return cal
+        return null
     }
 
     /**
@@ -77,9 +126,9 @@ object RentBillingUtils {
         selectedMonthYearStr: String = ""
     ): BillingPeriodResult {
         val moveInCal = parseDate(renter.moveInDate)
-        val moveInDay = moveInCal.get(Calendar.DAY_OF_MONTH)
-        val moveInMonth = moveInCal.get(Calendar.MONTH) // 0-indexed
-        val moveInYear = moveInCal.get(Calendar.YEAR)
+        val moveInDay = moveInCal?.get(Calendar.DAY_OF_MONTH) ?: 1
+        val moveInMonth = moveInCal?.get(Calendar.MONTH) ?: -1 // 0-indexed, -1 if unparseable
+        val moveInYear = moveInCal?.get(Calendar.YEAR) ?: -1
 
         // Target month & year
         val targetCal = Calendar.getInstance()
@@ -145,11 +194,11 @@ object RentBillingUtils {
             // ========================================================
             // OPTION A: 1st of Every Month
             // ========================================================
-            val isFirstMoveInMonth = (targetYear == moveInYear && targetMonth == moveInMonth)
+            val isFirstMoveInMonth = (moveInCal != null && targetYear == moveInYear && targetMonth == moveInMonth)
 
             if (isFirstMoveInMonth && moveInDay > 1) {
                 // Mid-month move-in prorated bill covering move-in date to 1st of next month
-                val startCal = (moveInCal.clone() as Calendar).apply {
+                val startCal = (moveInCal!!.clone() as Calendar).apply {
                     set(Calendar.HOUR_OF_DAY, 0)
                     set(Calendar.MINUTE, 0)
                     set(Calendar.SECOND, 0)
@@ -239,15 +288,25 @@ object RentBillingUtils {
     }
 
     fun parseMonthYear(monthYearStr: String): Calendar? {
+        if (monthYearStr.isBlank()) return null
+        val trimmed = monthYearStr.trim()
+        val normalized = normalizeLocalizedDateText(trimmed)
+        val candidates = if (normalized != trimmed) listOf(trimmed, normalized) else listOf(trimmed)
         val formats = listOf("MMMM yyyy", "MMM yyyy", "yyyy-MM", "MM/yyyy")
-        for (fmt in formats) {
-            try {
-                val sdf = SimpleDateFormat(fmt, Locale.ENGLISH)
-                val date = sdf.parse(monthYearStr.trim())
-                if (date != null) {
-                    return Calendar.getInstance().apply { time = date }
+        val locales = listOf(Locale.ENGLISH, Locale("hi", "IN"))
+        for (candidate in candidates) {
+            for (locale in locales) {
+                for (fmt in formats) {
+                    try {
+                        val sdf = SimpleDateFormat(fmt, locale)
+                        sdf.isLenient = false
+                        val date = sdf.parse(candidate)
+                        if (date != null) {
+                            return Calendar.getInstance().apply { time = date }
+                        }
+                    } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {}
+            }
         }
         return null
     }
@@ -259,7 +318,7 @@ object RentBillingUtils {
         val parsedCal = parseMonthYear(bill.billMonthYear)
         if (parsedCal != null) {
             val moveInCal = parseDate(renter.moveInDate)
-            val moveInDay = if (renter.rentCycleType == "MOVE_IN_DATE") {
+            val moveInDay = if (renter.rentCycleType == "MOVE_IN_DATE" && moveInCal != null) {
                 moveInCal.get(Calendar.DAY_OF_MONTH)
             } else {
                 1
@@ -275,17 +334,164 @@ object RentBillingUtils {
         return bill.createdDate
     }
 
+    fun getLatestMeterReading(renter: RenterEntity?, bills: List<BillEntity>): Double {
+        val scopedBills = if (renter != null && renter.id > 0) {
+            val matched = bills.filter { it.renterId == renter.id }
+            matched.ifEmpty { bills }
+        } else {
+            bills
+        }
+        val latestBillReading = scopedBills
+            .filter { it.currentElectricityMeter > 0 }
+            .maxWithOrNull(
+                compareBy<BillEntity> { parseMonthYear(it.billMonthYear)?.timeInMillis ?: it.createdDate }
+                    .thenBy { it.createdDate }
+                    .thenBy { it.id }
+            )?.currentElectricityMeter
+        return maxOf(renter?.initialElectricityMeter ?: 0.0, latestBillReading ?: 0.0)
+    }
+
+    fun hasRentBillForMonth(
+        renter: RenterEntity?,
+        bills: List<BillEntity>,
+        billMonthYear: String
+    ): Boolean {
+        if (billMonthYear.isBlank()) return false
+        val target = billMonthYear.trim()
+        return bills.any { bill ->
+            val renterMatches = renter == null || renter.id <= 0 || bill.renterId == renter.id
+            renterMatches &&
+                bill.billType != "UTILITY_ONLY" &&
+                bill.rentAmount > 0 &&
+                bill.billMonthYear.trim().equals(target, ignoreCase = true)
+        }
+    }
+
+    fun getRecommendedBillTypeForMonth(
+        renter: RenterEntity?,
+        bills: List<BillEntity>,
+        billMonthYear: String
+    ): String {
+        return if (hasRentBillForMonth(renter, bills, billMonthYear)) {
+            "UTILITY_ONLY"
+        } else {
+            "COMBINED"
+        }
+    }
+
+    /**
+     * Returns the most recent REJECTED meter submission whose month has not yet been
+     * subsequently approved or billed after that rejection.
+     */
+    fun getEffectiveRejectedSubmission(
+        bills: List<BillEntity>,
+        submissions: List<MeterSubmissionItem>
+    ): MeterSubmissionItem? {
+        val sortedSubs = submissions.sortedByDescending { it.createdAt }
+        for (sub in sortedSubs) {
+            if (!sub.status.equals("REJECTED", ignoreCase = true)) continue
+            val targetMonth = sub.billMonthYear.trim()
+            if (targetMonth.isBlank()) continue
+
+            val approvedLaterForMonth = sortedSubs.any { other ->
+                other.billMonthYear.trim().equals(targetMonth, ignoreCase = true) &&
+                    other.createdAt >= sub.createdAt &&
+                    other.status.equals("APPROVED", ignoreCase = true)
+            }
+            val billedLaterForMonth = bills.any { bill ->
+                bill.billMonthYear.trim().equals(targetMonth, ignoreCase = true) &&
+                    bill.createdDate >= sub.createdAt
+            }
+            if (!approvedLaterForMonth && !billedLaterForMonth) {
+                return sub
+            }
+        }
+        return null
+    }
+
+    /**
+     * Determines the smart default month for renter meter submission:
+     * 1) If an owner rejected a bill/submission for a month (and it wasn't later approved/billed), stay on that SAME month.
+     * 2) Otherwise use the next 1-month cycle after the latest bill, or current month/move-in window.
+     */
+    fun getSmartMeterSubmissionMonth(
+        renter: RenterEntity?,
+        bills: List<BillEntity>,
+        submissions: List<MeterSubmissionItem>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val rejected = getEffectiveRejectedSubmission(bills, submissions)
+        if (rejected != null && rejected.billMonthYear.isNotBlank()) {
+            return rejected.billMonthYear.trim()
+        }
+        return getNextBillMonthYear(renter, bills, nowMillis)
+    }
+
+    fun getSelectableMonthYears(
+        extraMonths: List<String> = emptyList(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<String> {
+        val fmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+        val map = LinkedHashMap<String, Long>()
+
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MONTH, -6)
+        }
+        repeat(9) {
+            val label = fmt.format(cal.time)
+            map[label.lowercase(Locale.ENGLISH)] = cal.timeInMillis
+            cal.add(Calendar.MONTH, 1)
+        }
+
+        for (raw in extraMonths) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) continue
+            val parsed = parseMonthYear(trimmed)
+            if (parsed != null) {
+                parsed.set(Calendar.DAY_OF_MONTH, 1)
+                parsed.set(Calendar.HOUR_OF_DAY, 0)
+                parsed.set(Calendar.MINUTE, 0)
+                parsed.set(Calendar.SECOND, 0)
+                parsed.set(Calendar.MILLISECOND, 0)
+                val normalized = fmt.format(parsed.time)
+                map[normalized.lowercase(Locale.ENGLISH)] = parsed.timeInMillis
+            }
+        }
+
+        return map.entries
+            .sortedBy { it.value }
+            .map { entry ->
+                val c = Calendar.getInstance().apply { timeInMillis = entry.value }
+                fmt.format(c.time)
+            }
+    }
+
     /**
      * Determines the next bill month/year string (e.g. "September 2026") for a renter.
      * Only considers bills containing room rent (ignores standalone utility-only bills).
      * If the renter has previous bills, it picks the month following the latest rent bill.
-     * If the renter has no previous bills, it uses the renter's move-in month/year.
+     * If the renter has no previous bills, uses move-in month (if within 2 months) else current month.
      */
-    fun getNextBillMonthYear(renter: RenterEntity?, bills: List<BillEntity>): String {
+    fun getNextBillMonthYear(
+        renter: RenterEntity?,
+        bills: List<BillEntity>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
         val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
-        if (renter == null) return monthYearFormat.format(Date())
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        if (renter == null) return monthYearFormat.format(nowCal.time)
 
-        val renterRentBills = bills.filter { it.renterId == renter.id && it.billType != "UTILITY_ONLY" && it.rentAmount > 0 }
+        val renterRentBills = bills.filter {
+            (renter.id <= 0 || it.renterId == renter.id) &&
+                it.billType != "UTILITY_ONLY" &&
+                it.rentAmount > 0
+        }
         if (renterRentBills.isNotEmpty()) {
             val latestBillCal = renterRentBills.mapNotNull { bill ->
                 val parsed = parseMonthYear(bill.billMonthYear)
@@ -299,9 +505,19 @@ object RentBillingUtils {
             }
         }
 
-        // If no previous bill exists, use move-in month/year
-        val moveInCal = parseDate(renter.moveInDate)
-        return monthYearFormat.format(moveInCal.time)
+        // If no previous bill exists: use move-in month/year if within 2 months of current date;
+        // otherwise default to current month so long-standing tenants start at the current cycle.
+        if (renter.moveInDate.isBlank()) {
+            return monthYearFormat.format(nowCal.time)
+        }
+        val moveInCal = parseDate(renter.moveInDate) ?: return monthYearFormat.format(nowCal.time)
+        val monthDiff = (nowCal.get(Calendar.YEAR) - moveInCal.get(Calendar.YEAR)) * 12 +
+            (nowCal.get(Calendar.MONTH) - moveInCal.get(Calendar.MONTH))
+        return if (monthDiff in -1..2) {
+            monthYearFormat.format(moveInCal.time)
+        } else {
+            monthYearFormat.format(nowCal.time)
+        }
     }
 
     /**
@@ -367,17 +583,23 @@ object RentBillingUtils {
      * The cycle is ONLY marked completed when today's date has reached or passed the end date of that billing period.
      * If the cycle is currently ongoing (e.g. 2nd Oct to 2nd Nov and today is 9th Oct), it returns false.
      */
-    fun isMonthCycleCompleted(renter: RenterEntity, bills: List<BillEntity>): Boolean {
+    fun isMonthCycleCompleted(
+        renter: RenterEntity,
+        bills: List<BillEntity>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
         if (renter.status != "ACTIVE") return false
 
         val todayCal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
 
-        val moveInCal = parseDate(renter.moveInDate).apply {
+        val parsedMoveIn = parseDate(renter.moveInDate) ?: return false
+        val moveInCal = parsedMoveIn.apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -386,7 +608,7 @@ object RentBillingUtils {
         if (moveInCal.after(todayCal)) return false
 
         // Determine what the next unbilled cycle month/year is (e.g. "October 2026")
-        val nextMonthYear = getNextBillMonthYear(renter, bills)
+        val nextMonthYear = getNextBillMonthYear(renter, bills, nowMillis)
 
         // Calculate the exact billing period for this next cycle
         val periodResult = calculateBillingPeriod(renter, nextMonthYear)
@@ -394,6 +616,27 @@ object RentBillingUtils {
 
         // The month cycle is completed ONLY IF today is on or after the end date of that billing cycle!
         return todayCal.timeInMillis >= periodResult.endCalMillis
+    }
+
+    fun calendarDaysBetween(startMs: Long, endMs: Long): Int {
+        if (startMs <= 0L || endMs <= startMs) return 0
+        val startCal = Calendar.getInstance().apply {
+            timeInMillis = startMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val endCal = Calendar.getInstance().apply {
+            timeInMillis = endMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diff = endCal.timeInMillis - startCal.timeInMillis
+        if (diff <= 0L) return 0
+        return java.util.concurrent.TimeUnit.MILLISECONDS.toDays(diff).toInt()
     }
 }
 

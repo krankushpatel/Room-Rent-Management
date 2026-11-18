@@ -43,6 +43,7 @@ import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
+import com.example.util.RenterKycUtils
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -81,7 +82,7 @@ fun AddRenterDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val calendar = Calendar.getInstance()
-    val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
     val todayFormatted = dateFormat.format(calendar.time)
 
     val selectedLang = remember { AppPreferences(context).selectedLanguage.uppercase() }
@@ -126,11 +127,11 @@ fun AddRenterDialog(
 
     // Step 3: Room & Occupancy Details
     var roomNumber by remember { mutableStateOf(renterToEdit?.roomNumber ?: preSelectedRoomNumber ?: "") }
-    var tenantCategory by remember { mutableStateOf(renterToEdit?.tenantCategory ?: "Family") } // "Family" or "Bachelor"
+    var tenantCategory by remember { mutableStateOf(RenterKycUtils.normalizeTenantCategory(renterToEdit?.tenantCategory)) } // "Family" or "Bachelor"
     var totalFamilyMembersStr by remember { mutableStateOf(renterToEdit?.totalFamilyMembers?.toString() ?: "1") }
 
     val initialRoommates = remember(renterToEdit) {
-        if (renterToEdit != null && renterToEdit.tenantCategory == "Bachelor" && !renterToEdit.roommatesInfo.isNullOrBlank()) {
+        if (renterToEdit != null && renterToEdit.tenantCategory.equals("Bachelor", ignoreCase = true) && !renterToEdit.roommatesInfo.isNullOrBlank()) {
             val lines = renterToEdit.roommatesInfo.split("\n")
             val list = lines.mapNotNull { line ->
                 val namePart = line.substringAfter(": ", "").substringBefore(" | ").trim()
@@ -521,13 +522,15 @@ fun AddRenterDialog(
                                                     .clickable { profileImageLauncher.launch("image/*") },
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                if (profilePhotoUri != null) {
+                                                if (RenterKycUtils.isImageUriOrDataUrl(profilePhotoUri)) {
                                                     AsyncImage(
                                                         model = profilePhotoUri,
                                                         contentDescription = "Profile Photo",
                                                         modifier = Modifier.fillMaxSize(),
                                                         contentScale = ContentScale.Crop
                                                     )
+                                                } else if (RenterKycUtils.isAvatarKey(profilePhotoUri)) {
+                                                    Text(text = getAvatarEmoji(profilePhotoUri), fontSize = 34.sp)
                                                 } else {
                                                     Icon(
                                                         imageVector = Icons.Default.Person,
@@ -1628,27 +1631,30 @@ fun AddRenterDialog(
                                             colors = appOutlinedTextFieldColors()
                                         )
 
-                                        OutlinedTextField(
-                                            value = moveInDate,
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text(tr("Rent Start Date (Move-in Date) *", "किराया शुरू होने की तारीख *")) },
-                                            trailingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Default.CalendarToday,
-                                                    contentDescription = "Pick Rent Start Date",
-                                                    tint = AccentBlue,
-                                                    modifier = Modifier.clickable {
-                                                        showDatePicker(moveInDate) { moveInDate = it }
-                                                    }
-                                                )
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { showDatePicker(moveInDate) { moveInDate = it } },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = appOutlinedTextFieldColors()
-                                        )
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            OutlinedTextField(
+                                                value = moveInDate,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text(tr("Rent Start Date (Move-in Date) *", "किराया शुरू होने की तारीख *")) },
+                                                trailingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CalendarToday,
+                                                        contentDescription = "Pick Rent Start Date",
+                                                        tint = AccentBlue
+                                                    )
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = appOutlinedTextFieldColors()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { showDatePicker(moveInDate) { moveInDate = it } }
+                                            )
+                                        }
 
                                         Text(
                                             text = tr("Rent Cycle Type *", "किराया चक्र प्रकार *"),
@@ -1969,7 +1975,10 @@ fun AddRenterDialog(
                                             isUtilitiesEnabled = true,
                                             roomId = renterToEdit?.roomId,
                                             currentDueBalance = renterToEdit?.currentDueBalance ?: 0.0,
-                                            status = renterToEdit?.status ?: "ACTIVE"
+                                            status = renterToEdit?.status ?: "ACTIVE",
+                                            linkedRenterUid = renterToEdit?.linkedRenterUid,
+                                            linkedRenterEmail = renterToEdit?.linkedRenterEmail,
+                                            linkStatus = renterToEdit?.linkStatus ?: "UNLINKED"
                                         )
 
                                         onSaveRenter(newRenter)
@@ -2007,7 +2016,9 @@ fun AddRenterDialog(
     pendingCropUri?.let { uriToCrop ->
         val (titleEn, titleHi, defaultAspect) = when (cropTargetType) {
             "PROFILE" -> Triple("Crop Profile Photo", "प्रोफाइल फोटो क्रॉप करें", CropAspectType.SQUARE)
-            "FAMILY_AADHAR", "ROOMMATE_AADHAR" -> Triple("Crop Aadhaar Card Photo", "आधार कार्ड फोटो क्रॉप करें", CropAspectType.DOCUMENT)
+            "FAMILY_AADHAR" -> Triple("Crop Aadhaar Card (Front)", "आधार कार्ड (आगे) क्रॉप करें", CropAspectType.DOCUMENT)
+            "FAMILY_AADHAR_BACK" -> Triple("Crop Aadhaar Card (Back)", "आधार कार्ड (पीछे) क्रॉप करें", CropAspectType.DOCUMENT)
+            "ROOMMATE_AADHAR" -> Triple("Crop Aadhaar Card Photo", "आधार कार्ड फोटो क्रॉप करें", CropAspectType.DOCUMENT)
             else -> Triple("Crop Meter Photo", "मीटर फोटो क्रॉप करें", CropAspectType.DOCUMENT)
         }
 

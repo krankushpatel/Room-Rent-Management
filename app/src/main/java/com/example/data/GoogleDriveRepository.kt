@@ -65,6 +65,10 @@ class GoogleDriveRepository(private val context: Context) {
         const val BACKUP_FOLDER_NAME = "App_Data_Backup"
         private const val TAG = "GoogleDriveRepo"
 
+        fun escapeDriveQueryValue(value: String): String {
+            return value.replace("\\", "\\\\").replace("'", "\\'")
+        }
+
         @Volatile
         private var INSTANCE: GoogleDriveRepository? = null
 
@@ -447,8 +451,9 @@ class GoogleDriveRepository(private val context: Context) {
     ): String? = withContext(Dispatchers.IO) {
         try {
             // 1. Search for existing folder
-            val parentQuery = if (parentFolderId != null) " and '$parentFolderId' in parents" else ""
-            val query = "name = '$folderName' and mimeType = 'application/vnd.google-apps.folder' and trashed = false$parentQuery"
+            val escapedFolderName = escapeDriveQueryValue(folderName)
+            val parentQuery = if (parentFolderId != null) " and '${escapeDriveQueryValue(parentFolderId)}' in parents" else ""
+            val query = "name = '$escapedFolderName' and mimeType = 'application/vnd.google-apps.folder' and trashed = false$parentQuery"
             
             val searchUrl = "https://www.googleapis.com/drive/v3/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
@@ -606,15 +611,22 @@ class GoogleDriveRepository(private val context: Context) {
         return@withContext null
     }
 
+    private fun computeShortSha256(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.take(6).joinToString("") { "%02x".format(it) }
+    }
+
     /**
      * Uploads local renter document (Aadhar, Meter Photo, Avatar) to user's personal Google Drive.
+     * Supports SHA-256 content-hash deduplication and optional replacement of stale files when a photo is updated.
      */
     suspend fun uploadRenterDocumentToDrive(
         activity: Activity?,
         docType: String, // "aadhar_front", "aadhar_back", "meter", "renter_photo"
         renterName: String,
         roomNumber: String,
-        localUriString: String?
+        localUriString: String?,
+        replaceExisting: Boolean = false
     ): String? = withContext(Dispatchers.IO) {
         if (localUriString.isNullOrBlank() || (!appPreferences.isGoogleDriveSyncEnabled && !_hasDrivePermission.value)) {
             return@withContext null
@@ -633,20 +645,11 @@ class GoogleDriveRepository(private val context: Context) {
             val extension = if (isPdf) "pdf" else "jpg"
             val mimeType = if (isPdf) "application/pdf" else "image/jpeg"
 
-            val cleanName = renterName.replace("\\s+".toRegex(), "_")
-            val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
+            val cleanName = renterName.trim().replace("\\s+".toRegex(), "_")
+            val cleanRoom = roomNumber.trim().replace("\\s+".toRegex(), "_")
             val baseName = "${cleanRoom}_${cleanName}_${docType}"
 
-            // Prevent duplicate uploads: If file already exists in Drive folder, return existing ID!
-            val existingId = searchFileInFolder(token, targetFolder, baseName)
-            if (!existingId.isNullOrBlank()) {
-                Log.i(TAG, "File '$baseName' already exists on Google Drive (ID: $existingId). Skipping duplicate upload.")
-                return@withContext existingId
-            }
-
-            val fileName = "${baseName}_${System.currentTimeMillis()}.$extension"
-
-            // Read file bytes
+            // Read file bytes first so we can deduplicate by content hash
             val fileBytes = if (localUriString.startsWith("file://") || localUriString.startsWith("/")) {
                 val path = localUriString.removePrefix("file://")
                 val f = File(path)
@@ -656,12 +659,45 @@ class GoogleDriveRepository(private val context: Context) {
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             }
 
-            if (fileBytes != null && fileBytes.isNotEmpty()) {
-                val driveFileId = uploadFileToDrive(token, targetFolder, fileName, mimeType, fileBytes)
-                if (!driveFileId.isNullOrBlank()) {
-                    Log.i(TAG, "Successfully uploaded $fileName to Google Drive (ID: $driveFileId)")
-                    return@withContext driveFileId
+            if (fileBytes == null || fileBytes.isEmpty()) {
+                return@withContext null
+            }
+
+            val contentHash = computeShortSha256(fileBytes)
+            val hashPrefix = "${baseName}_${contentHash}"
+
+            // Skip if exact same file content is already uploaded
+            val exactExistingId = searchFileInFolder(token, targetFolder, hashPrefix)
+            if (!exactExistingId.isNullOrBlank()) {
+                Log.i(TAG, "Exact content '$hashPrefix' already exists on Google Drive (ID: $exactExistingId). Skipping upload.")
+                return@withContext exactExistingId
+            }
+
+            // If not replacing, also skip if any older version already exists (background backfill)
+            if (!replaceExisting) {
+                val existingId = searchFileInFolder(token, targetFolder, baseName)
+                if (!existingId.isNullOrBlank()) {
+                    Log.i(TAG, "File '$baseName' already exists on Google Drive (ID: $existingId). Skipping duplicate upload.")
+                    return@withContext existingId
                 }
+            }
+
+            val previousIds = if (replaceExisting) {
+                searchAllFilesByQuery(token, targetFolder, baseName)
+            } else {
+                emptyList()
+            }
+
+            val fileName = "${hashPrefix}_${System.currentTimeMillis()}.$extension"
+            val driveFileId = uploadFileToDrive(token, targetFolder, fileName, mimeType, fileBytes)
+            if (!driveFileId.isNullOrBlank()) {
+                Log.i(TAG, "Successfully uploaded $fileName to Google Drive (ID: $driveFileId)")
+                for (oldId in previousIds) {
+                    if (oldId != driveFileId) {
+                        deleteFileFromDrive(token, oldId)
+                    }
+                }
+                return@withContext driveFileId
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed uploading document to Google Drive: ${e.message}")
@@ -703,7 +739,7 @@ class GoogleDriveRepository(private val context: Context) {
      */
     suspend fun searchFileInFolder(token: String, folderId: String, queryName: String): String? = withContext(Dispatchers.IO) {
         try {
-            val q = "'$folderId' in parents and trashed = false and name contains '$queryName'"
+            val q = "'${escapeDriveQueryValue(folderId)}' in parents and trashed = false and name contains '${escapeDriveQueryValue(queryName)}'"
             val url = "https://www.googleapis.com/drive/v3/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", q)
                 .addQueryParameter("fields", "files(id, name, createdTime)")
@@ -752,8 +788,8 @@ class GoogleDriveRepository(private val context: Context) {
         val meterFolderId = hierarchy["meter"] ?: hierarchy["root"] ?: return@withContext null
 
         val cleanMonth = monthYear.replace("[^a-zA-Z0-9]".toRegex(), "_")
-        val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
-        val cleanName = renterName.replace("\\s+".toRegex(), "_")
+        val cleanRoom = roomNumber.trim().replace("\\s+".toRegex(), "_")
+        val cleanName = renterName.trim().replace("\\s+".toRegex(), "_")
 
         // Strictly search for files belonging to this specific renter/room AND this specific bill cycle
         // NEVER search broad queries like "meter_bill" or just month, which caused cross-bill bleeding!
@@ -803,7 +839,7 @@ class GoogleDriveRepository(private val context: Context) {
     suspend fun searchAllFilesByQuery(token: String, folderId: String, queryName: String): List<String> = withContext(Dispatchers.IO) {
         val fileIds = mutableListOf<String>()
         try {
-            val q = "'$folderId' in parents and trashed = false and name contains '$queryName'"
+            val q = "'${escapeDriveQueryValue(folderId)}' in parents and trashed = false and name contains '${escapeDriveQueryValue(queryName)}'"
             val url = "https://www.googleapis.com/drive/v3/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", q)
                 .addQueryParameter("fields", "files(id, name)")
@@ -849,8 +885,8 @@ class GoogleDriveRepository(private val context: Context) {
         val docsFolderId = hierarchy["docs"]
         val meterFolderId = hierarchy["meter"]
 
-        val cleanName = renterName.replace("\\s+".toRegex(), "_")
-        val cleanRoom = roomNumber.replace("\\s+".toRegex(), "_")
+        val cleanName = renterName.trim().replace("\\s+".toRegex(), "_")
+        val cleanRoom = roomNumber.trim().replace("\\s+".toRegex(), "_")
         val prefix = "${cleanRoom}_${cleanName}"
 
         val filesToDelete = mutableSetOf<String>()

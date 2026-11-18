@@ -23,7 +23,7 @@ import com.example.data.model.RoomEntity
         ExpenseEntity::class,
         PastRenterEntity::class
     ],
-    version = 14,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -64,6 +64,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE renters ADD COLUMN linkedRenterUid TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE renters ADD COLUMN linkedRenterEmail TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE renters ADD COLUMN linkStatus TEXT NOT NULL DEFAULT 'UNLINKED'")
+                db.execSQL("ALTER TABLE bills ADD COLUMN generatedBy TEXT NOT NULL DEFAULT 'OWNER'")
+                db.execSQL("ALTER TABLE bills ADD COLUMN submissionId TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE renters ADD COLUMN plannedLeaveDate TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE payment_logs ADD COLUMN paidBy TEXT NOT NULL DEFAULT 'OWNER'")
+                db.execSQL("ALTER TABLE payment_logs ADD COLUMN billMonthYear TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE payment_logs ADD COLUMN billingPeriod TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -71,7 +95,16 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ankush_room_rent_db"
                 )
-                .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
+                    MIGRATION_13_14,
+                    MIGRATION_14_15,
+                    MIGRATION_15_16,
+                    MIGRATION_16_17
+                )
                 .fallbackToDestructiveMigration()
                 .build()
                 INSTANCE = instance

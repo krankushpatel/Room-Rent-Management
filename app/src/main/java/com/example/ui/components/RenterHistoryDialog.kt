@@ -43,6 +43,7 @@ import com.example.data.model.BillEntity
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.ui.theme.*
+import com.example.util.RenterKycUtils
 import com.example.util.FileCompressionUtils
 import com.example.util.RentBillingUtils
 import java.text.SimpleDateFormat
@@ -321,23 +322,33 @@ fun RenterHistoryDialog(
                                 .testTag("tenant_header_profile_click")
                         ) {
                             // CircleAvatar
+                            val hasRealPhoto = RenterKycUtils.isImageUriOrDataUrl(renter.photoUri)
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (renter.photoUri != null) Color.Transparent else AccentBlue
+                                        when {
+                                            hasRealPhoto -> Color.Transparent
+                                            RenterKycUtils.isAvatarKey(renter.photoUri) -> Color(0xFFDBEAFE)
+                                            else -> AccentBlue
+                                        }
                                     )
                                     .border(2.dp, Color.White, CircleShape)
-                                    .clickable { if (renter.photoUri != null) fullscreenImageUri = renter.photoUri },
+                                    .clickable { if (hasRealPhoto) fullscreenImageUri = renter.photoUri },
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (renter.photoUri != null) {
+                                if (hasRealPhoto) {
                                     AsyncImage(
                                         model = renter.photoUri,
                                         contentDescription = "Profile Photo",
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop
+                                    )
+                                } else if (RenterKycUtils.isAvatarKey(renter.photoUri)) {
+                                    Text(
+                                        text = getAvatarEmoji(renter.photoUri),
+                                        fontSize = 24.sp
                                     )
                                 } else {
                                     Text(
@@ -887,7 +898,7 @@ fun RenterHistoryDialog(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
-                                                        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
+                                                        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(bill.createdDate))
                                                         val periodSub = when {
                                                             isUtilityOnly -> {
                                                                 val meterStr = if (bill.currentElectricityMeter > 0) "Reading: ${bill.previousElectricityMeter}→${bill.currentElectricityMeter} (${bill.electricityUnits} u)" else "${bill.electricityUnits} units"
@@ -1034,7 +1045,7 @@ fun RenterHistoryDialog(
                                                         val paymentDateStr = if (payment.paymentDateFormatted.isNotBlank()) {
                                                             payment.paymentDateFormatted
                                                         } else {
-                                                            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(payment.paymentDate))
+                                                            SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(payment.paymentDate))
                                                         }
                                                         Text(
                                                             text = paymentDateStr,
@@ -1058,7 +1069,7 @@ fun RenterHistoryDialog(
                                                                 if (isHindi) "एडवांस / सिक्योरिटी डिपॉजिट" else "Advance / Security Deposit"
                                                             } else {
                                                                 val pIdx = sortedPayments.indexOf(payment).coerceAtLeast(0)
-                                                                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
+                                                                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate) ?: Calendar.getInstance().apply { timeInMillis = payment.paymentDate }
                                                                 val cycleCal = (moveInCal.clone() as Calendar).apply {
                                                                     add(Calendar.MONTH, pIdx)
                                                                 }
@@ -1219,16 +1230,20 @@ fun RenterHistoryDialog(
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(CircleShape)
-                                .background(AccentBlue),
+                                .background(
+                                    if (RenterKycUtils.isAvatarKey(renter.photoUri)) Color(0xFFDBEAFE) else AccentBlue
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (renter.photoUri != null) {
+                            if (RenterKycUtils.isImageUriOrDataUrl(renter.photoUri)) {
                                 AsyncImage(
                                     model = renter.photoUri,
                                     contentDescription = "Profile",
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop
                                 )
+                            } else if (RenterKycUtils.isAvatarKey(renter.photoUri)) {
+                                Text(text = getAvatarEmoji(renter.photoUri), fontSize = 26.sp)
                             } else {
                                 Text(text = firstChar, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                             }
@@ -1281,6 +1296,39 @@ fun RenterHistoryDialog(
                         }
                     }
 
+                    // Tenancy Dates & Rent Cycle
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Slate50),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Tenancy Dates & Cycle",
+                                fontSize = 12.sp,
+                                color = Color(0xFF64748B)
+                            )
+                            Text(
+                                text = "Move-in Date: ${renter.moveInDate.ifBlank { "Not set" }}",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Slate900
+                            )
+                            Text(
+                                text = if (renter.rentCycleType == "MOVE_IN_DATE") {
+                                    "Rent Cycle: Custom Move-in Date Anniversary"
+                                } else {
+                                    "Rent Cycle: 1st of Every Month"
+                                },
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                    }
+
                     // ID / Aadhar Card Details
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -1291,10 +1339,37 @@ fun RenterHistoryDialog(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(text = "ID & Verification Details", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = "ID & Verification Details", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                val kycDone = RenterKycUtils.isRenterKycComplete(renter)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (kycDone) RentPaidGreen.copy(alpha = 0.14f) else Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = if (kycDone) "KYC Complete ✓" else "KYC Pending",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (kycDone) RentPaidGreen else Color(0xFFD97706),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
 
-                            if (renter.tenantCategory == "Family") {
-                                Text(text = "Family Head Aadhar:", fontSize = 12.sp, color = Color(0xFF64748B))
+                            if (renter.tenantCategory.equals("Family", ignoreCase = true) ||
+                                !renter.familyAadharNumber.isNullOrBlank() ||
+                                renter.familyAadharPhotoUri != null ||
+                                renter.familyAadharBackPhotoUri != null
+                            ) {
+                                Text(
+                                    text = if (renter.tenantCategory.equals("Family", ignoreCase = true)) "Family Head Aadhaar:" else "Primary Tenant Aadhaar:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
                                 Text(
                                     text = renter.familyAadharNumber ?: "Not provided",
                                     fontSize = 14.sp,
@@ -1531,10 +1606,12 @@ fun RenterHistoryDialog(
                                         }
                                     }
                                 }
-                            } else {
+                            }
+
+                            if (!renter.tenantCategory.equals("Family", ignoreCase = true)) {
                                 // Bachelor Roommates Details
                                 if (renter.roommatesInfo.isNullOrBlank()) {
-                                    Text(text = "Roommates: Roommate details verified", fontSize = 13.sp, color = Slate900)
+                                    Text(text = "Roommates: None added yet", fontSize = 13.sp, color = Color(0xFF64748B))
                                 } else {
                                     val roommateLines = renter.roommatesInfo.split("\n")
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2000,7 +2077,7 @@ fun RenterHistoryDialog(
         val currentBillNet = (bill.rentAmount + bill.electricityCost + bill.waterCharge + bill.otherCharge - bill.advanceAdjusted).coerceAtLeast(0.0)
         val consolidatedTotal = maxOf(bill.totalBillAmount, currentBillNet + bill.previousDueAmount)
         val unpaidBalance = if (bill.status == "PAID") 0.0 else (consolidatedTotal - bill.paidAmount).coerceAtLeast(0.0)
-        val billDateStr = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(bill.createdDate))
+        val billDateStr = SimpleDateFormat("dd MMMM yyyy", Locale.ENGLISH).format(Date(bill.createdDate))
         val initialResolved = remember(bill.id, bill.meterPhotoUri) {
             FileCompressionUtils.resolveMeterPhotoUri(context, bill.meterPhotoUri, renter.id, bill.billMonthYear)
         }
@@ -2536,7 +2613,7 @@ fun RenterHistoryDialog(
         val paymentDateStr = if (payment.paymentDateFormatted.isNotBlank()) {
             payment.paymentDateFormatted
         } else {
-            SimpleDateFormat("dd MMMM yyyy, hh:mm a", Locale.getDefault()).format(Date(payment.paymentDate))
+            SimpleDateFormat("dd MMMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(payment.paymentDate))
         }
 
         val linkedBill = remember(payment, sortedBills) {
@@ -2554,11 +2631,15 @@ fun RenterHistoryDialog(
                 } else {
                     RentBillingUtils.calculateBillingPeriod(renter, linkedBill.billMonthYear).periodDisplay
                 }
+            } else if (payment.billingPeriod.isNotBlank()) {
+                payment.billingPeriod
+            } else if (payment.billMonthYear.isNotBlank()) {
+                payment.billMonthYear
             } else if (payment.remarks.contains("Advance", ignoreCase = true) || payment.remarks.contains("Security", ignoreCase = true) || payment.remarks.contains("डिपॉजिट", ignoreCase = true)) {
                 if (isHindi) "एडवांस / सिक्योरिटी डिपॉजिट" else "Advance / Security Deposit"
             } else {
                 val pIdx = sortedPayments.indexOf(payment).coerceAtLeast(0)
-                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate)
+                val moveInCal = RentBillingUtils.parseDate(renter.moveInDate) ?: Calendar.getInstance().apply { timeInMillis = payment.paymentDate }
                 val cycleCal = (moveInCal.clone() as Calendar).apply {
                     add(Calendar.MONTH, pIdx)
                 }
@@ -2838,6 +2919,29 @@ fun RenterHistoryDialog(
                                 )
                             }
 
+                            // Paid Via Source
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "भुगतान माध्यम स्रोत:" else "Recorded Via:",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = if (payment.paidBy.equals("RENTER_APP", ignoreCase = true)) {
+                                        if (isHindi) "किरायेदार ऐप (Self-Paid)" else "Renter App (Self-Paid)"
+                                    } else {
+                                        if (isHindi) "मालिक पोर्टल" else "Owner Portal"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (payment.paidBy.equals("RENTER_APP", ignoreCase = true)) RentPaidGreen else Slate900
+                                )
+                            }
+
                             // Remarks
                             if (payment.remarks.isNotBlank()) {
                                 HorizontalDivider(color = Color(0xFFE2E8F0))
@@ -2863,7 +2967,7 @@ fun RenterHistoryDialog(
                         }
                     }
 
-                    // Linked Bill Section (if linked)
+                    // Linked Bill Section (if linked) - Complete Text Breakdown
                     if (linkedBill != null) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
@@ -2896,6 +3000,118 @@ fun RenterHistoryDialog(
                                         color = Color(0xFF1E3A8A)
                                     )
                                 }
+                                if (linkedBill.rentAmount > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "मासिक कमरा किराया:" else "Monthly Room Rent:",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(linkedBill.rentAmount)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                if (linkedBill.electricityUnits > 0 || linkedBill.electricityCost > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) {
+                                                "बिजली (${"%.0f".format(linkedBill.previousElectricityMeter)}→${"%.0f".format(linkedBill.currentElectricityMeter)} = ${"%.1f".format(linkedBill.electricityUnits)} u):"
+                                            } else {
+                                                "Electricity (${"%.0f".format(linkedBill.previousElectricityMeter)}→${"%.0f".format(linkedBill.currentElectricityMeter)} = ${"%.1f".format(linkedBill.electricityUnits)} u):"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(linkedBill.electricityCost)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                if (linkedBill.waterCharge > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "पानी चार्ज:" else "Water Charge:",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(linkedBill.waterCharge)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                if (linkedBill.otherCharge > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = linkedBill.otherNote.ifBlank { if (isHindi) "अन्य शुल्क:" else "Other Charges:" },
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(linkedBill.otherCharge)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                if (linkedBill.previousDueAmount > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "पिछला बकाया:" else "Previous Due Added:",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "₹${"%,.0f".format(linkedBill.previousDueAmount)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                    }
+                                }
+                                if (linkedBill.advanceAdjusted > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "एडवांस समायोजन:" else "Advance Adjusted:",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF1E40AF)
+                                        )
+                                        Text(
+                                            text = "-₹${"%,.0f".format(linkedBill.advanceAdjusted)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = RentPaidGreen
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -2911,24 +3127,6 @@ fun RenterHistoryDialog(
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF1E3A8A)
                                     )
-                                }
-                                if (linkedBill.electricityUnits > 0) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = if (isHindi) "बिजली रीडिंग / यूनिट:" else "Electricity Units:",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFF1E40AF)
-                                        )
-                                        Text(
-                                            text = "${linkedBill.electricityUnits} Units (₹${"%,.0f".format(linkedBill.electricityCost)})",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF1E3A8A)
-                                        )
-                                    }
                                 }
                                 val remainingOnBill = (linkedBill.totalBillAmount - linkedBill.paidAmount).coerceAtLeast(0.0)
                                 Row(
