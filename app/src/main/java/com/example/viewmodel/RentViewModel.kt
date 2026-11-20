@@ -28,6 +28,7 @@ import com.example.data.model.RenterJoinApplication
 import com.example.data.model.RenterPortalState
 import com.example.data.model.RoomEntity
 import com.example.data.model.TenantIssueItem
+import com.example.data.model.VacateRequestItem
 import com.example.util.FileCompressionUtils
 import com.example.util.PreparedAgreementPdf
 import com.example.util.PropertyLocationUtils
@@ -128,6 +129,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     val pendingJoinRequests: StateFlow<List<JoinRequestItem>>
     val pendingMeterSubmissions: StateFlow<List<MeterSubmissionItem>>
+    val pendingVacateRequests: StateFlow<List<VacateRequestItem>>
     val pendingApprovalCount: StateFlow<Int>
 
     val ownerAgreements: StateFlow<Map<Int, RentAgreementDoc>>
@@ -199,8 +201,13 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 sub.submissionId in billedSubmissionIds || handledMeterSubmissionIds.contains(sub.submissionId)
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-        pendingApprovalCount = combine(pendingJoinRequests, pendingMeterSubmissions) { reqs, subs ->
-            reqs.size + subs.size
+        pendingVacateRequests = firestoreSync.pendingVacateRequests
+        pendingApprovalCount = combine(
+            pendingJoinRequests,
+            pendingMeterSubmissions,
+            pendingVacateRequests
+        ) { reqs, subs, vacates ->
+            reqs.size + subs.size + vacates.size
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
         ownerAgreements = firestoreSync.ownerAgreements
         ownerIssues = firestoreSync.ownerIssues
@@ -2373,6 +2380,269 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         if (latestTs > _lastSeenNoticeTimestamp.value) {
             appPreferences.lastSeenNoticeTimestamp = latestTs
             _lastSeenNoticeTimestamp.value = latestTs
+        }
+    }
+
+    // ==================== RENTER VACATE REQUESTS & LANDLORD ROOM REASSIGNMENT ====================
+
+    fun submitRenterVacateRequest(
+        requestedMoveOutDate: String,
+        reason: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val state = renterPortalState.value
+        val link = state.linkInfo
+        val renter = state.linkedRenter
+        val isHindi = _selectedLanguage.value == "HI"
+        if (user == null || user.isGuest || link == null || link.status != "ACTIVE" || link.ownerUid.isBlank() || link.renterId <= 0) {
+            onResult(false, if (isHindi) "कमरा खाली करने के लिए सक्रिय प्रॉपर्टी लिंक आवश्यक है" else "Active property link required to request room vacate")
+            return
+        }
+        if (state.activePendingVacateRequest != null) {
+            onResult(false, if (isHindi) "आपका कमरा खाली करने का अनुरोध पहले से लंबित है" else "You already have a pending vacate request")
+            return
+        }
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.submitVacateRequest(
+                    ownerUid = link.ownerUid,
+                    renterUid = user.uid,
+                    renterId = link.renterId,
+                    renterName = renter?.fullName?.ifBlank { null } ?: link.renterName.ifBlank { user.displayName },
+                    roomNumber = renter?.roomNumber?.ifBlank { null } ?: link.roomNumber,
+                    requestedMoveOutDate = requestedMoveOutDate,
+                    reason = reason,
+                    pendingDueSnapshot = (renter?.currentDueBalance ?: 0.0).coerceAtLeast(0.0),
+                    securityPaidSnapshot = (renter?.securityPaid ?: 0.0).coerceAtLeast(0.0)
+                )
+                res.onSuccess {
+                    onResult(
+                        true,
+                        if (isHindi) "कमरा खाली करने का नोटिस मकान मालिक को भेज दिया गया है!" else "Vacate notice sent to your landlord!"
+                    )
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to submit vacate request")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun cancelRenterVacateRequest(requestId: String, onResult: (Boolean, String) -> Unit) {
+        val link = renterPortalState.value.linkInfo
+        val isHindi = _selectedLanguage.value == "HI"
+        if (link == null || link.ownerUid.isBlank() || requestId.isBlank()) {
+            onResult(false, if (isHindi) "अनुरोध नहीं मिला" else "Request not found")
+            return
+        }
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.cancelVacateRequest(link.ownerUid, requestId)
+                res.onSuccess {
+                    onResult(true, if (isHindi) "कमरा खाली करने का अनुरोध रद्द किया गया" else "Vacate request cancelled")
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to cancel vacate request")
+                }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun approveVacateRequestAndCheckout(
+        request: VacateRequestItem,
+        settleDeposit: Boolean,
+        refundAmount: Double,
+        deductionAmount: Double,
+        ownerNote: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val isHindi = _selectedLanguage.value == "HI"
+        if (user == null || user.isGuest) {
+            onResult(false, if (isHindi) "क्लाउड अकाउंट आवश्यक है" else "Cloud account required")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val renter = repository.getRenterById(request.renterId)
+                if (renter != null) {
+                    if (settleDeposit && renter.securityPaid > 0.0) {
+                        val refundPayment = repository.settleDepositRefund(
+                            renterId = renter.id,
+                            refundAmount = refundAmount.coerceAtLeast(0.0),
+                            deductionAmount = deductionAmount.coerceAtLeast(0.0),
+                            remarks = ownerNote.ifBlank { "Final Vacate Settlement" }
+                        )
+                        if (refundPayment != null && refundPayment.amountPaid > 0.0) {
+                            firestoreSync.pushPayment(refundPayment)
+                        }
+                    }
+
+                    val latestRenter = repository.getRenterById(renter.id) ?: renter
+                    val deleteResult = repository.deleteRenter(latestRenter)
+                    firestoreSync.pushPastRenter(deleteResult.pastRenter)
+                    val room = deleteResult.updatedRoom ?: repository.getRoomByNumber(latestRenter.roomNumber)
+                    if (room != null) {
+                        firestoreSync.pushRoom(room)
+                    }
+                    val targetUid = latestRenter.linkedRenterUid?.ifBlank { null } ?: request.renterUid.ifBlank { null }
+                    if (!targetUid.isNullOrBlank()) {
+                        firestoreSync.updateRenterLinkStatus(targetUid, "VACATED")
+                    }
+                    firestoreSync.deleteRenter(latestRenter.id, targetUid)
+
+                    try {
+                        googleDriveRepo.deleteAllRenterFilesFromDrive(
+                            activity = null,
+                            renterName = latestRenter.fullName,
+                            roomNumber = latestRenter.roomNumber
+                        )
+                    } catch (_: Exception) {}
+                } else if (request.renterUid.isNotBlank()) {
+                    firestoreSync.updateRenterLinkStatus(request.renterUid, "VACATED")
+                }
+
+                val reviewRes = firestoreSync.reviewVacateRequest(
+                    ownerUid = user.uid,
+                    requestId = request.requestId,
+                    approved = true,
+                    ownerNote = ownerNote
+                )
+                reviewRes.onSuccess {
+                    onResult(
+                        true,
+                        if (isHindi) "कमरा ${request.roomNumber} खाली कर दिया गया और रिकॉर्ड सेव हुआ!" else "Room ${request.roomNumber} vacated & archived!"
+                    )
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to finalize vacate status")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.localizedMessage ?: "Checkout failed")
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun declineVacateRequest(
+        request: VacateRequestItem,
+        ownerNote: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val isHindi = _selectedLanguage.value == "HI"
+        if (user == null || user.isGuest) {
+            onResult(false, if (isHindi) "क्लाउड अकाउंट आवश्यक है" else "Cloud account required")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.reviewVacateRequest(
+                    ownerUid = user.uid,
+                    requestId = request.requestId,
+                    approved = false,
+                    ownerNote = ownerNote
+                )
+                res.onSuccess {
+                    onResult(true, if (isHindi) "कमरा खाली करने का अनुरोध अस्वीकार किया गया" else "Vacate request declined")
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to decline vacate request")
+                }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun reassignRenterRoom(
+        renter: RenterEntity,
+        targetRoom: RoomEntity,
+        newMonthlyRent: Double,
+        newFixedWaterCharge: Double,
+        newElectricityUnitRate: Double,
+        newInitialMeterReading: Double?,
+        notifyTenant: Boolean,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val isHindi = _selectedLanguage.value == "HI"
+        if (renter.roomId == targetRoom.id || renter.roomNumber.equals(targetRoom.roomNumber, ignoreCase = true)) {
+            onResult(false, if (isHindi) "किरायेदार पहले से इसी कमरे में है" else "Tenant is already in this room")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val oldRoomNumber = renter.roomNumber
+                val result = repository.reassignRenterRoom(
+                    renter = renter,
+                    targetRoom = targetRoom,
+                    newMonthlyRent = newMonthlyRent,
+                    newFixedWaterCharge = newFixedWaterCharge,
+                    newElectricityUnitRate = newElectricityUnitRate,
+                    newInitialMeterReading = newInitialMeterReading
+                )
+
+                // Sync old & new rooms + updated renter to Firestore
+                result.oldRoomUpdated?.let { firestoreSync.pushRoom(it) }
+                firestoreSync.pushRoom(result.newRoomUpdated)
+                firestoreSync.pushRenter(result.updatedRenter)
+
+                val user = currentUser.value
+                if (user != null && !user.isGuest) {
+                    // Seamlessly update Renter Portal link room number (zero re-onboarding needed)
+                    if (!renter.linkedRenterUid.isNullOrBlank()) {
+                        firestoreSync.updateRenterLinkRoomNumber(renter.linkedRenterUid, targetRoom.roomNumber)
+                    }
+                    // Keep existing Rent Agreement room label aligned if uploaded
+                    firestoreSync.updateAgreementRoomNumberIfPresent(user.uid, renter.id, targetRoom.roomNumber)
+
+                    // Optional instant notification to the shifted tenant via Personal Notice
+                    if (notifyTenant) {
+                        val meterPart = if (newInitialMeterReading != null) {
+                            if (isHindi) "\nनया शुरुआती मीटर: ${newInitialMeterReading.toInt()}" else "\nNew starting meter: ${newInitialMeterReading.toInt()}"
+                        } else ""
+                        firestoreSync.sendOwnerNotice(
+                            ownerUid = user.uid,
+                            ownerName = _landlordName.value,
+                            title = if (isHindi) {
+                                "कमरा बदला गया: $oldRoomNumber → ${targetRoom.roomNumber}"
+                            } else {
+                                "Room Shifted: Room $oldRoomNumber → Room ${targetRoom.roomNumber}"
+                            },
+                            message = if (isHindi) {
+                                "आपको कमरा $oldRoomNumber से कमरा ${targetRoom.roomNumber} में शिफ्ट कर दिया गया है। मासिक किराया: ₹${newMonthlyRent.toInt()}$meterPart। आपके सभी पुराने बिल और सिक्योरिटी रिकॉर्ड सुरक्षित हैं।"
+                            } else {
+                                "You have been shifted from Room $oldRoomNumber to Room ${targetRoom.roomNumber}. Monthly rent: ₹${newMonthlyRent.toInt()}$meterPart. All your bills, payments, and deposit remain intact."
+                            },
+                            priority = "IMPORTANT",
+                            targetType = "PERSONAL",
+                            targetRenterId = renter.id,
+                            targetRenterName = renter.fullName,
+                            targetRoomNumber = targetRoom.roomNumber
+                        )
+                    }
+                }
+
+                onResult(
+                    true,
+                    if (isHindi) {
+                        "${renter.fullName} को कमरा ${targetRoom.roomNumber} में शिफ्ट कर दिया गया!"
+                    } else {
+                        "${renter.fullName} shifted to Room ${targetRoom.roomNumber}!"
+                    }
+                )
+            } catch (e: Exception) {
+                onResult(false, e.localizedMessage ?: "Failed to shift room")
+            } finally {
+                _isCommsActionLoading.value = false
+            }
         }
     }
 }

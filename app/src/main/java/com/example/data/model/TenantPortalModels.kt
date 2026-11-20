@@ -174,8 +174,12 @@ data class RenterPortalState(
     val rentAgreement: RentAgreementDoc? = null,
     val myIssues: List<TenantIssueItem> = emptyList(),
     val notices: List<OwnerNoticeItem> = emptyList(),
+    val myVacateRequests: List<VacateRequestItem> = emptyList(),
     val errorMessage: String? = null
-)
+) {
+    val activePendingVacateRequest: VacateRequestItem?
+        get() = myVacateRequests.firstOrNull { it.isPending }
+}
 
 data class CloudUserRegistration(
     val isRegistered: Boolean,

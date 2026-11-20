@@ -85,6 +85,7 @@ fun RenterHistoryDialog(
     onCollectPayment: (RenterEntity) -> Unit = {},
     onAddBill: (RenterEntity) -> Unit = {},
     onOpenAgreement: () -> Unit = {},
+    onReassignRoom: () -> Unit = {},
     onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> },
     onUpdateBillMeterPhoto: (billId: Int, newPhotoUri: String) -> Unit = { _, _ -> }
 ) {
@@ -100,6 +101,7 @@ fun RenterHistoryDialog(
         onCollectPayment = onCollectPayment,
         onAddBill = onAddBill,
         onOpenAgreement = onOpenAgreement,
+        onReassignRoom = onReassignRoom,
         onSettleDeposit = onSettleDeposit,
         onUpdateBillMeterPhoto = onUpdateBillMeterPhoto
     )
@@ -119,6 +121,7 @@ fun RenterLedgerScreen(
     onCollectPayment: (RenterEntity) -> Unit = {},
     onAddBill: (RenterEntity) -> Unit = {},
     onOpenAgreement: () -> Unit = {},
+    onReassignRoom: () -> Unit = {},
     onSettleDeposit: (renterId: Int, refundAmount: Double, deductionAmount: Double, remarks: String) -> Unit = { _, _, _, _ -> },
     onUpdateBillMeterPhoto: (billId: Int, newPhotoUri: String) -> Unit = { _, _ -> }
 ) {
@@ -481,6 +484,23 @@ fun RenterLedgerScreen(
                                             onOpenAgreement()
                                         }
                                     )
+                                    if (renter.status == "ACTIVE") {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (isHindi) "कमरा बदलें (Shift / Reassign Room)" else "Shift / Reassign Room",
+                                                    color = colors.textPrimary,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = colors.accentBlue) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onReassignRoom()
+                                            },
+                                            modifier = Modifier.testTag("menu_reassign_room_item")
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(if (isHindi) "जानकारी एडिट करें" else "Edit Tenant Details", color = colors.textPrimary) },
                                         leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = colors.accentBlue) },

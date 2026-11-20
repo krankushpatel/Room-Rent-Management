@@ -2,6 +2,7 @@ package com.example.util
 
 import com.example.data.model.AgreementValidityState
 import com.example.data.model.RentAgreementDoc
+import com.example.data.model.VacateRequestItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,5 +51,26 @@ class RentAgreementModelsTest {
         assertEquals("30 Sep 2027", endDateStr)
         assertTrue(endDateMs > 0L)
         assertEquals(endDateMs, RentAgreementPdfUtils.parseDisplayDateToMs(endDateStr))
+    }
+
+    @Test
+    fun `vacate request status helpers reflect pending approved declined and cancelled states`() {
+        val pending = VacateRequestItem(requestId = "v1", status = "PENDING")
+        assertTrue(pending.isPending)
+        assertFalse(pending.isApproved)
+        assertFalse(pending.isDeclined)
+        assertFalse(pending.isCancelled)
+
+        val approved = VacateRequestItem(requestId = "v2", status = "APPROVED")
+        assertTrue(approved.isApproved)
+        assertFalse(approved.isPending)
+
+        val declined = VacateRequestItem(requestId = "v3", status = "DECLINED")
+        assertTrue(declined.isDeclined)
+        assertFalse(declined.isPending)
+
+        val cancelled = VacateRequestItem(requestId = "v4", status = "CANCELLED")
+        assertTrue(cancelled.isCancelled)
+        assertFalse(cancelled.isPending)
     }
 }

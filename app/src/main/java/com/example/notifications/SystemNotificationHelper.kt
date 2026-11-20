@@ -20,6 +20,7 @@ import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.TenantIssueItem
+import com.example.data.model.VacateRequestItem
 import com.example.ui.components.AppNotificationItem
 
 enum class RenterWarningLevel {
@@ -788,6 +789,83 @@ object SystemNotificationHelper {
             title = title,
             body = body,
             target = TARGET_RENTER_ISSUES,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
+    }
+
+    fun notifyOwnerNewVacateRequest(context: Context, req: VacateRequestItem) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val dateText = req.requestedMoveOutDate.ifBlank { if (hi) "जल्द" else "Soon" }
+        val title = if (hi) {
+            "कमरा खाली करने का नोटिस • कमरा ${req.roomNumber}"
+        } else {
+            "Room Vacate Notice • Room ${req.roomNumber}"
+        }
+        val body = if (hi) {
+            "${req.renterName} ने $dateText को कमरा खाली करने का अनुरोध भेजा है। सेटलमेंट के लिए टैप करें।"
+        } else {
+            "${req.renterName} requested to vacate on $dateText. Tap to review & settle."
+        }
+        postNotification(
+            context = context,
+            notificationId = 76000 + (req.requestId.hashCode() and 0x0FFF),
+            channelId = CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_OWNER_APPROVE,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
+    }
+
+    fun notifyRenterVacateDecision(context: Context, req: VacateRequestItem) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val approved = req.isApproved
+        val title = if (approved) {
+            if (hi) "कमरा खाली करने का अनुरोध मंज़ूर" else "Room Vacate Approved"
+        } else {
+            if (hi) "कमरा खाली करने का अनुरोध अस्वीकार" else "Vacate Request Declined"
+        }
+        val noteSuffix = if (req.ownerNote.isNotBlank()) " • ${req.ownerNote}" else ""
+        val body = if (approved) {
+            if (hi) "कमरा ${req.roomNumber} का चेकआउट पूरा हो गया है$noteSuffix।"
+            else "Checkout for Room ${req.roomNumber} is complete$noteSuffix."
+        } else {
+            if (hi) "मकान मालिक ने कमरा ${req.roomNumber} खाली करने का अनुरोध अस्वीकार किया$noteSuffix।"
+            else "Landlord declined your vacate request for Room ${req.roomNumber}$noteSuffix."
+        }
+        postNotification(
+            context = context,
+            notificationId = 77000 + (req.requestId.hashCode() and 0x0FFF),
+            channelId = CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_RENTER_HOME,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
+    }
+
+    fun notifyRenterRoomReassigned(context: Context, oldRoom: String, newRoom: String) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val title = if (hi) {
+            "आपका कमरा बदला गया • कमरा $newRoom"
+        } else {
+            "Room Shifted • Now Room $newRoom"
+        }
+        val body = if (hi) {
+            "मकान मालिक ने आपको कमरा $oldRoom से कमरा $newRoom में शिफ्ट कर दिया है। सभी बिल और रिकॉर्ड सुरक्षित हैं।"
+        } else {
+            "Your landlord shifted you from Room $oldRoom to Room $newRoom. All bills and deposits stay intact."
+        }
+        postNotification(
+            context = context,
+            notificationId = ("renter_room_shift_${oldRoom}_${newRoom}").hashCode(),
+            channelId = CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_RENTER_HOME,
             priority = NotificationCompat.PRIORITY_HIGH
         )
     }

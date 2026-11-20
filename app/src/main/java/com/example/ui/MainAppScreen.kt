@@ -206,6 +206,7 @@ fun MainAppScreen(
     val pastTenants by viewModel.allPastRenters.collectAsStateWithLifecycle()
     val pendingJoinRequests by viewModel.pendingJoinRequests.collectAsStateWithLifecycle()
     val pendingMeterSubmissions by viewModel.pendingMeterSubmissions.collectAsStateWithLifecycle()
+    val pendingVacateRequests by viewModel.pendingVacateRequests.collectAsStateWithLifecycle()
     val processingMeterSubmissionIds by viewModel.processingMeterSubmissionIds.collectAsStateWithLifecycle()
     val pendingApprovalCount by viewModel.pendingApprovalCount.collectAsStateWithLifecycle()
     val ownerAgreements by viewModel.ownerAgreements.collectAsStateWithLifecycle()
@@ -239,6 +240,7 @@ fun MainAppScreen(
     var showOwnerComms by remember { mutableStateOf(false) }
     var ownerCommsInitialTab by remember { mutableIntStateOf(0) }
     var agreementDialogRenter by remember { mutableStateOf<RenterEntity?>(null) }
+    var reassignDialogRenter by remember { mutableStateOf<RenterEntity?>(null) }
     var showDeleteAccountConfirmDialog by remember { mutableStateOf(false) }
     val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
 
@@ -717,11 +719,13 @@ fun MainAppScreen(
                         NavigationTab.APPROVE -> ApproveScreen(
                             pendingJoinRequests = pendingJoinRequests,
                             pendingMeterSubmissions = pendingMeterSubmissions,
+                            pendingVacateRequests = pendingVacateRequests,
                             renters = renters,
                             rooms = rooms,
                             bills = bills,
                             selectedLanguage = selectedLanguage,
                             processingMeterSubmissionIds = processingMeterSubmissionIds,
+                            isVacateActionLoading = isCommsActionLoading,
                             onApproveJoinAsExisting = { req, existingRenter, applyAppDetails, edited ->
                                 viewModel.approveJoinRequestAsExisting(
                                     request = req,
@@ -758,6 +762,22 @@ fun MainAppScreen(
                                         if (selectedLanguage == "HI") "मीटर रीडिंग अस्वीकार की गई" else "Meter reading rejected",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
+                                }
+                            },
+                            onApproveVacateRequest = { vacateReq, settleDeposit, refundAmt, dedAmt, ownerNote ->
+                                viewModel.approveVacateRequestAndCheckout(
+                                    request = vacateReq,
+                                    settleDeposit = settleDeposit,
+                                    refundAmount = refundAmt,
+                                    deductionAmount = dedAmt,
+                                    ownerNote = ownerNote
+                                ) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onDeclineVacateRequest = { vacateReq, reason ->
+                                viewModel.declineVacateRequest(vacateReq, reason) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
                         )
@@ -822,6 +842,9 @@ fun MainAppScreen(
                         },
                         onOpenAgreement = {
                             agreementDialogRenter = liveRenter
+                        },
+                        onReassignRoom = {
+                            reassignDialogRenter = liveRenter
                         },
                         onSettleDeposit = { renterId, refundAmt, dedAmt, remarks ->
                             viewModel.settleDepositRefund(renterId, refundAmt, dedAmt, remarks)
@@ -1310,6 +1333,33 @@ fun MainAppScreen(
                         color = colors.textMuted,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        )
+    }
+
+    reassignDialogRenter?.let { targetRenter ->
+        ReassignRoomDialog(
+            renter = targetRenter,
+            rooms = rooms,
+            activeRenters = renters,
+            isProcessing = isCommsActionLoading,
+            selectedLanguage = selectedLanguage,
+            onDismiss = { reassignDialogRenter = null },
+            onConfirmShift = { targetRoom, newRent, newWater, newUnitRate, newMeter, notifyTenant ->
+                viewModel.reassignRenterRoom(
+                    renter = targetRenter,
+                    targetRoom = targetRoom,
+                    newMonthlyRent = newRent,
+                    newFixedWaterCharge = newWater,
+                    newElectricityUnitRate = newUnitRate,
+                    newInitialMeterReading = newMeter,
+                    notifyTenant = notifyTenant
+                ) { success, msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                    if (success) {
+                        reassignDialogRenter = null
+                    }
                 }
             }
         )

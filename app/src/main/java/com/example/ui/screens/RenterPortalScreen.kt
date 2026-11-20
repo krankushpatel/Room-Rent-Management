@@ -41,6 +41,7 @@ import com.example.ui.components.RenterDrawerSheet
 import com.example.ui.components.RenterKycDialog
 import com.example.ui.components.RenterPayNowDialog
 import com.example.ui.components.RenterPaymentReceiptDetailDialog
+import com.example.ui.components.RenterVacateRoomDialog
 import com.example.ui.theme.*
 import com.example.util.PaymentReceiptData
 import com.example.util.ReceiptPdfGenerator
@@ -93,6 +94,7 @@ fun RenterPortalScreen(
     var renterCommsInitialTab by remember { mutableIntStateOf(0) }
     var showRenterAgreementDialog by remember { mutableStateOf(false) }
     var showRenterProfileDialog by remember { mutableStateOf(false) }
+    var showVacateRoomDialog by remember { mutableStateOf(false) }
     var showUnlinkConfirmDialog by remember { mutableStateOf(false) }
     var payNowTarget by remember { mutableStateOf<Pair<Double, BillEntity?>?>(null) }
     var receiptDialogState by remember { mutableStateOf<Pair<PaymentReceiptData, ReceiptPdfResult?>?>(null) }
@@ -209,6 +211,20 @@ fun RenterPortalScreen(
                 onOpenNearbyRooms = {
                     scope.launch { drawerState.close() }
                     showNearbyRooms = true
+                },
+                hasPendingVacateRequest = portalState.activePendingVacateRequest != null,
+                onRequestVacateRoom = {
+                    scope.launch { drawerState.close() }
+                    if (portalState.activePendingVacateRequest != null) {
+                        selectedTab = RenterNavTab.HOME
+                        Toast.makeText(
+                            context,
+                            if (isHindi) "आपका कमरा खाली करने का नोटिस पहले से लंबित है" else "Your vacate notice is already pending review",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        showVacateRoomDialog = true
+                    }
                 },
                 onUnlinkProperty = {
                     scope.launch { drawerState.close() }
@@ -525,6 +541,12 @@ fun RenterPortalScreen(
                                 },
                                 onGoToMeterTab = { selectedTab = RenterNavTab.METER },
                                 onGoToBillsTab = { selectedTab = RenterNavTab.BILLS },
+                                onOpenVacateDialog = { showVacateRoomDialog = true },
+                                onCancelVacateRequest = { requestId ->
+                                    viewModel.cancelRenterVacateRequest(requestId) { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
                                 onPayViaUpi = { amount ->
                                     payNowTarget = amount to portalState.bills.firstOrNull {
                                         it.status != "PAID" && (it.totalBillAmount - it.paidAmount) > 0.0
@@ -683,6 +705,27 @@ fun RenterPortalScreen(
             onDismiss = { showRenterAgreementDialog = false },
             onAcknowledgeAgreement = { onRes ->
                 viewModel.acknowledgeMyRentAgreement(onRes)
+            }
+        )
+    }
+
+    if (showVacateRoomDialog && isActiveLink) {
+        RenterVacateRoomDialog(
+            roomNumber = effectiveRoom,
+            ownerName = effectiveOwner,
+            pendingDue = (linkedRenter?.currentDueBalance ?: 0.0).coerceAtLeast(0.0),
+            securityPaid = (linkedRenter?.securityPaid ?: 0.0).coerceAtLeast(0.0),
+            agreementNoticePeriod = portalState.rentAgreement?.noticePeriod.orEmpty(),
+            isSubmitting = isActionLoading,
+            selectedLanguage = selectedLanguage,
+            onDismiss = { showVacateRoomDialog = false },
+            onSubmitVacate = { moveOutDate, reason ->
+                viewModel.submitRenterVacateRequest(moveOutDate, reason) { success, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (success) {
+                        showVacateRoomDialog = false
+                    }
+                }
             }
         )
     }
@@ -902,6 +945,8 @@ private fun RenterHomeTab(
     onOpenIssues: () -> Unit,
     onGoToMeterTab: () -> Unit,
     onGoToBillsTab: () -> Unit,
+    onOpenVacateDialog: () -> Unit = {},
+    onCancelVacateRequest: (String) -> Unit = {},
     onPayViaUpi: (Double) -> Unit
 ) {
     val colors = AppTheme.colors
@@ -1021,6 +1066,106 @@ private fun RenterHomeTab(
                             },
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            }
+        }
+
+        // Active / Latest Vacate Notice Status Banner
+        val activeVacate = portalState.activePendingVacateRequest
+        val latestDeclinedVacate = remember(portalState.myVacateRequests) {
+            portalState.myVacateRequests.firstOrNull()?.takeIf { it.isDeclined }
+        }
+        if (activeVacate != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.powerAmberBg,
+                border = BorderStroke(1.dp, colors.powerAmberBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("renter_pending_vacate_banner")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.MeetingRoom, contentDescription = null, tint = colors.powerAmberText)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isHindi) "कमरा खाली करने का नोटिस भेजा गया" else "Vacate Room Notice Sent",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (isHindi) {
+                                    "प्रस्तावित तारीख: ${activeVacate.requestedMoveOutDate} • मकान मालिक की मंज़ूरी लंबित"
+                                } else {
+                                    "Planned move-out: ${activeVacate.requestedMoveOutDate} • Awaiting landlord settlement"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OutlinedButton(
+                            onClick = { onCancelVacateRequest(activeVacate.requestId) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("renter_cancel_vacate_btn")
+                        ) {
+                            Text(
+                                text = if (isHindi) "नोटिस रद्द करें" else "Cancel Notice",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.rentDueText
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (latestDeclinedVacate != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.rentDueBg,
+                border = BorderStroke(1.dp, colors.rentDueBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("renter_declined_vacate_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = colors.rentDueText)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isHindi) "कमरा खाली करने का अनुरोध अस्वीकार" else "Vacate Request Declined",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.rentDueText
+                        )
+                        if (latestDeclinedVacate.ownerNote.isNotBlank()) {
+                            Text(
+                                text = latestDeclinedVacate.ownerNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
+                    TextButton(onClick = onOpenVacateDialog) {
+                        Text(if (isHindi) "फिर से भेजें" else "Retry", fontWeight = FontWeight.Bold)
                     }
                 }
             }

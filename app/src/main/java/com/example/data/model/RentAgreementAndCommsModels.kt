@@ -156,3 +156,37 @@ data class OwnerNoticeItem(
         else -> if (isHindi) "सामान्य सूचना" else "General"
     }
 }
+
+/**
+ * Renter-initiated notice/request to vacate their currently allotted room.
+ * Stored at `/users/{ownerUid}/vacate_requests/{requestId}`.
+ */
+data class VacateRequestItem(
+    val requestId: String = "",
+    val ownerUid: String = "",
+    val renterUid: String = "",
+    val renterId: Int = 0,
+    val renterName: String = "",
+    val roomNumber: String = "",
+    val requestedMoveOutDate: String = "",
+    val reason: String = "",
+    val pendingDueSnapshot: Double = 0.0,
+    val securityPaidSnapshot: Double = 0.0,
+    val status: String = "PENDING", // PENDING, APPROVED, DECLINED, CANCELLED
+    val ownerNote: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val reviewedAt: Long? = null
+) {
+    val isPending: Boolean get() = status.equals("PENDING", ignoreCase = true)
+    val isApproved: Boolean get() = status.equals("APPROVED", ignoreCase = true)
+    val isDeclined: Boolean get() = status.equals("DECLINED", ignoreCase = true)
+    val isCancelled: Boolean get() = status.equals("CANCELLED", ignoreCase = true)
+
+    fun statusLabel(isHindi: Boolean): String = when (status.uppercase()) {
+        "APPROVED" -> if (isHindi) "मंज़ूर व खाली" else "Approved & Vacated"
+        "DECLINED" -> if (isHindi) "अस्वीकृत" else "Declined"
+        "CANCELLED" -> if (isHindi) "रद्द किया गया" else "Cancelled"
+        else -> if (isHindi) "समीक्षा लंबित" else "Pending Review"
+    }
+}
+

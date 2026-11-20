@@ -534,6 +534,29 @@ service cloud.firestore {
              data.createdAt is number;
     }
 
+    function isValidVacateRequest(data) {
+      return data.keys().hasAll(['requestId', 'ownerUid', 'renterUid', 'renterId', 'requestedMoveOutDate', 'status', 'createdAt']) &&
+             data.keys().hasOnly([
+               'requestId', 'ownerUid', 'renterUid', 'renterId', 'renterName', 'roomNumber',
+               'requestedMoveOutDate', 'reason', 'pendingDueSnapshot', 'securityPaidSnapshot',
+               'status', 'ownerNote', 'createdAt', 'reviewedAt'
+             ]) &&
+             data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.renterUid is string && data.renterUid.size() >= 1 && data.renterUid.size() <= 128 &&
+             data.renterId is int && data.renterId > 0 &&
+             optStr(data, 'renterName', 120) &&
+             optStr(data, 'roomNumber', 40) &&
+             data.requestedMoveOutDate is string && data.requestedMoveOutDate.size() >= 1 && data.requestedMoveOutDate.size() <= 40 &&
+             optStr(data, 'reason', 500) &&
+             optNum(data, 'pendingDueSnapshot') &&
+             optNum(data, 'securityPaidSnapshot') &&
+             data.status in ['PENDING', 'APPROVED', 'DECLINED', 'CANCELLED'] &&
+             optStr(data, 'ownerNote', 400) &&
+             data.createdAt is number &&
+             optNum(data, 'reviewedAt');
+    }
+
     function canLinkedRenterUpdateRenter(linkData, ownerUid, renterIdStr) {
       return (
         isActiveLinkDocStr(linkData, ownerUid, renterIdStr) &&
@@ -896,6 +919,50 @@ service cloud.firestore {
                                  incoming().ownerUid == userId;
 
         allow delete: if isOwner(userId) && isValidId(noticeId);
+      }
+
+      // Renter-Initiated Vacate Requests (Active Linked Renter create/read/cancel PENDING + Owner approve/decline)
+      match /vacate_requests/{requestId} {
+        allow get: if isValidId(requestId) &&
+                      (isOwner(userId) || (isSignedIn() && (resource == null || existing().renterUid == request.auth.uid)));
+        allow list: if isOwner(userId) || (isSignedIn() && existing().renterUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(requestId) &&
+                         isValidVacateRequest(incoming()) &&
+                         isActiveLinkedRenterId(userId, incoming().renterId) &&
+                         incoming().renterUid == request.auth.uid &&
+                         incoming().ownerUid == userId &&
+                         incoming().status == 'PENDING';
+
+        allow update: if isValidId(requestId) &&
+                         incoming().renterUid == existing().renterUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().renterId == existing().renterId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             isOwner(userId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerNote', 'reviewedAt']) &&
+                             incoming().status in ['APPROVED', 'DECLINED'] &&
+                             optStr(incoming(), 'ownerNote', 400) &&
+                             optNum(incoming(), 'reviewedAt')
+                           ) ||
+                           (
+                             isSignedIn() &&
+                             existing().renterUid == request.auth.uid &&
+                             existing().status == 'PENDING' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt']) &&
+                             incoming().status == 'CANCELLED' &&
+                             optNum(incoming(), 'reviewedAt')
+                           )
+                         );
+
+        allow delete: if isValidId(requestId) &&
+                         (
+                           isOwner(userId) ||
+                           (isSignedIn() && existing().renterUid == request.auth.uid && existing().status == 'PENDING')
+                         );
       }
     }
   }

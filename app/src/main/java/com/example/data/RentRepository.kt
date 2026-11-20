@@ -17,6 +17,12 @@ data class DeleteRenterResult(
     val updatedRoom: RoomEntity?
 )
 
+data class ReassignRoomResult(
+    val updatedRenter: RenterEntity,
+    val oldRoomUpdated: RoomEntity?,
+    val newRoomUpdated: RoomEntity
+)
+
 class RentRepository(private val rentDao: RentDao) {
 
     private val idRandom = SecureRandom()
@@ -204,6 +210,58 @@ class RentRepository(private val rentDao: RentDao) {
 
     suspend fun deletePastRenter(pastRenter: PastRenterEntity) {
         rentDao.deletePastRenter(pastRenter)
+    }
+
+    /**
+     * Atomically shifts an active renter from their current room to a different target room,
+     * preserving all billing history, payments, deposits, dues, and linked portal UID.
+     */
+    suspend fun reassignRenterRoom(
+        renter: RenterEntity,
+        targetRoom: RoomEntity,
+        newMonthlyRent: Double,
+        newFixedWaterCharge: Double,
+        newElectricityUnitRate: Double,
+        newInitialMeterReading: Double?
+    ): ReassignRoomResult {
+        val oldRoomNumber = renter.roomNumber.trim()
+        val oldRoom = renter.roomId?.let { rentDao.getRoomById(it) }
+            ?: if (oldRoomNumber.isNotBlank()) rentDao.getRoomByNumber(oldRoomNumber) else null
+
+        val updatedRenter = renter.copy(
+            roomId = targetRoom.id,
+            roomNumber = targetRoom.roomNumber,
+            monthlyRent = newMonthlyRent.coerceAtLeast(0.0),
+            fixedWaterCharge = newFixedWaterCharge.coerceAtLeast(0.0),
+            electricityUnitRate = newElectricityUnitRate.coerceAtLeast(0.0),
+            initialElectricityMeter = newInitialMeterReading?.coerceAtLeast(0.0) ?: renter.initialElectricityMeter
+        )
+        rentDao.updateRenter(updatedRenter)
+
+        val occupiedNewRoom = targetRoom.copy(isOccupied = true)
+        rentDao.updateRoom(occupiedNewRoom)
+
+        var updatedOldRoom: RoomEntity? = null
+        if (oldRoom != null && oldRoom.id != targetRoom.id) {
+            val remainingInOldRoom = rentDao.getAllRentersList().filter {
+                it.status == "ACTIVE" &&
+                    it.id != renter.id &&
+                    (it.roomId == oldRoom.id || it.roomNumber.equals(oldRoom.roomNumber, ignoreCase = true))
+            }
+            if (remainingInOldRoom.isEmpty()) {
+                val vacatedOld = oldRoom.copy(isOccupied = false)
+                rentDao.updateRoom(vacatedOld)
+                updatedOldRoom = vacatedOld
+            } else {
+                updatedOldRoom = oldRoom
+            }
+        }
+
+        return ReassignRoomResult(
+            updatedRenter = updatedRenter,
+            oldRoomUpdated = updatedOldRoom,
+            newRoomUpdated = occupiedNewRoom
+        )
     }
 
     suspend fun settleDepositRefund(

@@ -50,6 +50,8 @@ fun RenterDrawerSheet(
     onOpenNotices: () -> Unit = {},
     onOpenIssues: () -> Unit = {},
     onOpenNearbyRooms: () -> Unit = {},
+    hasPendingVacateRequest: Boolean = false,
+    onRequestVacateRoom: () -> Unit = {},
     onUnlinkProperty: () -> Unit,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
@@ -615,6 +617,60 @@ fun RenterDrawerSheet(
                                 }
                             }
                         }
+                    }
+
+                    // 3c. Vacate Room / Leave Notice (when actively linked)
+                    if (linkStatus == "ACTIVE") {
+                        NavigationDrawerItem(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.MeetingRoom,
+                                    contentDescription = "Vacate Room",
+                                    tint = Color(0xFFDC2626)
+                                )
+                            },
+                            label = {
+                                Column {
+                                    Text(
+                                        text = if (isHindi) "कमरा खाली करें (Vacate Room)" else "Vacate Room / Leave",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (hasPendingVacateRequest) {
+                                            if (isHindi) "नोटिस भेजा गया • समीक्षा लंबित" else "Notice sent • Pending review"
+                                        } else {
+                                            if (isHindi) "मकान मालिक को खाली करने का नोटिस भेजें" else "Send checkout notice & settle deposit"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (hasPendingVacateRequest) Color(0xFFD97706) else colors.textMuted
+                                    )
+                                }
+                            },
+                            badge = if (hasPendingVacateRequest) {
+                                {
+                                    Surface(shape = CircleShape, color = Color(0xFFF59E0B)) {
+                                        Text(
+                                            text = if (isHindi) "लंबित" else "SENT",
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            } else null,
+                            selected = false,
+                            onClick = onRequestVacateRoom,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedContainerColor = Color(0xFFDC2626).copy(alpha = 0.06f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_renter_vacate_room_btn")
+                        )
                     }
 
                     // 4. Leave / Unlink Property (when linked)

@@ -53,12 +53,15 @@ import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.OwnerJoinApprovalEdit
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
+import com.example.data.model.VacateRequestItem
 import com.example.ui.components.AadhaarUploadSlotCard
 import com.example.ui.components.CropAspectType
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.KycAddressFieldsCard
 import com.example.ui.components.KycOccupancySection
+import com.example.ui.components.OwnerApproveVacateDialog
+import com.example.ui.components.VacateRequestApprovalCard
 import com.example.ui.components.AppEmptyState
 import com.example.ui.components.AppStatusPill
 import com.example.ui.components.RenterAvatarView
@@ -77,21 +80,25 @@ import java.util.*
 fun ApproveScreen(
     pendingJoinRequests: List<JoinRequestItem>,
     pendingMeterSubmissions: List<MeterSubmissionItem>,
+    pendingVacateRequests: List<VacateRequestItem> = emptyList(),
     renters: List<RenterEntity>,
     rooms: List<RoomEntity>,
     bills: List<BillEntity> = emptyList(),
     selectedLanguage: String = "EN",
     processingMeterSubmissionIds: Set<String> = emptySet(),
+    isVacateActionLoading: Boolean = false,
     onApproveJoinAsExisting: (JoinRequestItem, RenterEntity, Boolean, OwnerJoinApprovalEdit?) -> Unit,
     onApproveJoinAsNew: (JoinRequestItem, OwnerJoinApprovalEdit) -> Unit,
     onRejectJoinRequest: (JoinRequestItem, String) -> Unit,
     onApproveMeterAsBill: (MeterSubmissionItem, String) -> Unit,
-    onRejectMeterSubmission: (MeterSubmissionItem, String) -> Unit
+    onRejectMeterSubmission: (MeterSubmissionItem, String) -> Unit,
+    onApproveVacateRequest: (VacateRequestItem, Boolean, Double, Double, String) -> Unit = { _, _, _, _, _ -> },
+    onDeclineVacateRequest: (VacateRequestItem, String) -> Unit = { _, _ -> }
 ) {
     val isHindi = selectedLanguage == "HI"
     val colors = AppTheme.colors
 
-    // 0 = Meter Bills (Meter Submissions), 1 = New Renters (Join Requests)
+    // 0 = Meter Bills, 1 = New Renters, 2 = Vacate Notices
     var selectedSubTab by remember { mutableIntStateOf(0) }
 
     // Modal Dialog States
@@ -99,9 +106,11 @@ fun ApproveScreen(
     var joinToReject by remember { mutableStateOf<JoinRequestItem?>(null) }
     var meterToApprove by remember { mutableStateOf<MeterSubmissionItem?>(null) }
     var meterToReject by remember { mutableStateOf<MeterSubmissionItem?>(null) }
+    var vacateToApprove by remember { mutableStateOf<VacateRequestItem?>(null) }
+    var vacateToDecline by remember { mutableStateOf<VacateRequestItem?>(null) }
     var fullScreenPhotoSubmission by remember { mutableStateOf<MeterSubmissionItem?>(null) }
 
-    val totalPending = pendingJoinRequests.size + pendingMeterSubmissions.size
+    val totalPending = pendingJoinRequests.size + pendingMeterSubmissions.size + pendingVacateRequests.size
 
     Column(
         modifier = Modifier
@@ -223,6 +232,39 @@ fun ApproveScreen(
                             }
                         }
                     )
+
+                    Tab(
+                        selected = selectedSubTab == 2,
+                        onClick = { selectedSubTab = 2 },
+                        modifier = Modifier.testTag("approve_tab_vacate_requests"),
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (isHindi) "खाली करें" else "Vacate",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedSubTab == 2) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                                if (pendingVacateRequests.isNotEmpty()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFFDC2626)
+                                    ) {
+                                        Text(
+                                            text = "${pendingVacateRequests.size}",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -272,7 +314,7 @@ fun ApproveScreen(
                     }
                 }
             }
-        } else {
+        } else if (selectedSubTab == 1) {
             if (pendingJoinRequests.isEmpty()) {
                 ApproveEmptyState(
                     icon = Icons.Default.PersonAddAlt1,
@@ -295,6 +337,37 @@ fun ApproveScreen(
                             isHindi = isHindi,
                             onApproveClick = { joinToApprove = req },
                             onRejectClick = { joinToReject = req }
+                        )
+                    }
+                }
+            }
+        } else {
+            if (pendingVacateRequests.isEmpty()) {
+                ApproveEmptyState(
+                    icon = Icons.Default.MeetingRoom,
+                    title = if (isHindi) "कोई कमरा खाली करने का नोटिस नहीं" else "No Pending Vacate Notices",
+                    subtitle = if (isHindi) {
+                        "जब कोई किरायेदार अपने ऐप से 'कमरा खाली करें' नोटिस भेजेगा, तो फाइनल सेटलमेंट व मंज़ूरी के लिए यहां दिखेगा।"
+                    } else {
+                        "When a tenant requests to vacate their room from the Renter Portal, it will appear here for deposit settlement and checkout."
+                    }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(pendingVacateRequests, key = { it.requestId }) { req ->
+                        val matchedRenter = remember(renters, req) {
+                            renters.find { it.id == req.renterId }
+                        }
+                        VacateRequestApprovalCard(
+                            request = req,
+                            liveRenter = matchedRenter,
+                            isHindi = isHindi,
+                            onApproveClick = { vacateToApprove = req },
+                            onDeclineClick = { vacateToDecline = req }
                         )
                     }
                 }
@@ -337,6 +410,42 @@ fun ApproveScreen(
             onConfirmReject = { reason ->
                 onRejectJoinRequest(req, reason)
                 joinToReject = null
+            }
+        )
+    }
+
+    // 2b. Approve Vacate & Settle Dialog
+    vacateToApprove?.let { req ->
+        val matchedRenter = renters.find { it.id == req.renterId }
+        OwnerApproveVacateDialog(
+            request = req,
+            liveRenter = matchedRenter,
+            isProcessing = isVacateActionLoading,
+            selectedLanguage = selectedLanguage,
+            onDismiss = { vacateToApprove = null },
+            onConfirmApprove = { settleDeposit, refundAmt, dedAmt, ownerNote ->
+                onApproveVacateRequest(req, settleDeposit, refundAmt, dedAmt, ownerNote)
+                vacateToApprove = null
+            }
+        )
+    }
+
+    // 2c. Decline Vacate Request Dialog
+    vacateToDecline?.let { req ->
+        val presets = if (isHindi) {
+            listOf("पहले बकाया किराया चुकता करें", "1 महीने का नोटिस जरूरी है", "बिजली मीटर रीडिंग बाकी है", "कृपया पहले बात करें")
+        } else {
+            listOf("Please clear pending dues first", "Notice period not completed", "Final meter reading pending", "Please contact landlord first")
+        }
+        RejectReasonDialog(
+            title = if (isHindi) "खाली करने का अनुरोध अस्वीकार करें" else "Decline Vacate Request",
+            subtitle = "${req.renterName} • Room ${req.roomNumber}",
+            presets = presets,
+            isHindi = isHindi,
+            onDismiss = { vacateToDecline = null },
+            onConfirmReject = { reason ->
+                onDeclineVacateRequest(req, reason)
+                vacateToDecline = null
             }
         )
     }

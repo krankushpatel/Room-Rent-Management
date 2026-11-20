@@ -1,6 +1,6 @@
 # SmartRentManager — Pending Features & Future Improvements Roadmap
 
-> Completed features (8-Digit Owner Code, Renter Onboarding & Owner Approval Gate, Self-Service Meter Readings & HD Photo Proof, WhatsApp UPI Reminders, Upcoming Dues Widget, Annual P&L & Vacancy Loss Analytics, Dual-Tier Google Drive Storage, UI/UX Redefinition, Owner Live GPS Location & Address Save, Nearby Vacant Room Search — Phase 2 Renter Discovery, Persistent Owner UPI ID, Rent Agreement Upload & Acknowledgement, Renter Raise Issue, and Owner Notice Board) have been removed from this list.
+> Completed features (8-Digit Owner Code, Renter Onboarding & Owner Approval Gate, Self-Service Meter Readings & HD Photo Proof, WhatsApp UPI Reminders, Upcoming Dues Widget, Annual P&L & Vacancy Loss Analytics, Dual-Tier Google Drive Storage, UI/UX Redefinition, Owner Live GPS Location & Address Save, Nearby Vacant Room Search — Phase 2 Renter Discovery, Persistent Owner UPI ID, Rent Agreement Upload & Acknowledgement, Renter Raise Issue, Owner Notice Board, Renter-Initiated Vacate Room / Leave Action, and Landlord Reassign / Shift Room) have been removed from this list.
 
 ---
 
@@ -50,34 +50,20 @@ Document ID: `{renterUid}_{ownerUid}_{roomNumber}`
 
 ---
 
-## 2. Renter-Initiated "Vacate Room / Leave" Action
-
-* Allow an active tenant to initiate checkout directly from the Renter Portal via a **"कमरा खाली करें (Vacate Room / Leave)"** option with confirmation.
-* Triggers delinking (`linkedRenterUid = null`), marks the room Vacant/Available on the landlord side (or notifies landlord for final settlement), revokes live meter/billing write access, and generates the archived `past_stay_history` record.
-
----
-
-## 3. Landlord "Reassign / Shift Room" Feature
-
-* Allow landlords to shift an active tenant from one room to another (e.g., Room 102 -> Room 105) with a 1-tap **"Reassign Room"** action.
-* Automatically updates room occupancy, moves the tenant's active portal link to the new room, and avoids requiring a new join request.
-
----
-
-## 4. Renter Phone Number (OTP) Login
+## 2. Renter Phone Number (OTP) Login
 
 * Add optional **Phone Number (OTP)** authentication for tenants alongside the existing Google Sign-In flow on the login screen.
 
 ---
 
-## 5. Auto Meter Reading OCR (Work on LAST)
+## 3. Auto Meter Reading OCR (Work on LAST)
 
 * When a renter uploads or captures an electricity meter photo during self-service meter submission, run **on-device OCR (Google ML Kit Text Recognition)** to detect and extract the meter reading digits automatically.
 * Auto-fill the `Current Meter Reading` field with smart validation (e.g., matching numeric patterns >= previous reading) while keeping manual edit/confirmation so renters can correct any glare/blur misreads before submitting.
 
 ---
 
-## 6. Renter Aadhaar Verification (UIDAI / DigiLocker / Offline e-KYC — Future Phase)
+## 4. Renter Aadhaar Verification (UIDAI / DigiLocker / Offline e-KYC — Future Phase)
 
 * **Goal:** Verify tenant identity authentically and display a **"Verified Aadhaar"** badge on the renter profile for landlord trust and police-verification readiness.
 * **Option A — 100% FREE (UIDAI Offline Paperless e-KYC / Secure QR Code Verification):**

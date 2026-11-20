@@ -542,6 +542,28 @@
         "createdAt": { "type": "number" }
       },
       "required": ["noticeId", "ownerUid", "title", "message", "priority", "targetType", "createdAt"]
+    },
+    "VacateRequest": {
+      "title": "VacateRequest",
+      "description": "Renter-initiated room vacate/leave notice awaiting owner checkout settlement or decline.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "renterUid": { "type": "string" },
+        "renterId": { "type": "integer" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "requestedMoveOutDate": { "type": "string" },
+        "reason": { "type": "string" },
+        "pendingDueSnapshot": { "type": "number" },
+        "securityPaidSnapshot": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED", "CANCELLED"] },
+        "ownerNote": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "reviewedAt": { "type": "number" }
+      },
+      "required": ["requestId", "ownerUid", "renterUid", "renterId", "requestedMoveOutDate", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -604,6 +626,10 @@
     "/users/{userId}/notices/{noticeId}": {
       "schema": { "$ref": "#/entities/OwnerNotice" },
       "description": "Owner notices sent to all active renters or targeted to a specific renter."
+    },
+    "/users/{userId}/vacate_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/VacateRequest" },
+      "description": "Renter-initiated vacate notices reviewed by the owner."
     }
   }
 }

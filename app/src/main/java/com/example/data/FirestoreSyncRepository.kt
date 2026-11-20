@@ -23,6 +23,7 @@ import com.example.data.model.RenterLinkInfo
 import com.example.data.model.RenterPortalState
 import com.example.data.model.RoomEntity
 import com.example.data.model.TenantIssueItem
+import com.example.data.model.VacateRequestItem
 import com.example.notifications.AndroidRentNotifier
 import com.example.notifications.NotificationEventEvaluator
 import com.example.notifications.NotificationStateStore
@@ -115,6 +116,7 @@ class FirestoreSyncRepository(
     private var agreementsListener: ListenerRegistration? = null
     private var issuesListener: ListenerRegistration? = null
     private var noticesListener: ListenerRegistration? = null
+    private var vacateRequestsListener: ListenerRegistration? = null
 
     // Renter Portal Listeners
     private var renterLinkListener: ListenerRegistration? = null
@@ -129,6 +131,7 @@ class FirestoreSyncRepository(
     private var renterIssuesListener: ListenerRegistration? = null
     private var renterBroadcastNoticesListener: ListenerRegistration? = null
     private var renterPersonalNoticesListener: ListenerRegistration? = null
+    private var renterVacateRequestsListener: ListenerRegistration? = null
 
     @Volatile
     private var currentUserId: String? = null
@@ -140,8 +143,12 @@ class FirestoreSyncRepository(
 
     private var hasLoadedInitialOwnerIssues = false
     private val knownOwnerIssueIds = mutableSetOf<String>()
+    private var hasLoadedInitialOwnerVacates = false
+    private val knownOwnerVacateIds = mutableSetOf<String>()
     private var hasLoadedInitialRenterIssues = false
     private val knownRenterIssueStatuses = mutableMapOf<String, String>()
+    private var hasLoadedInitialRenterVacates = false
+    private val knownRenterVacateStatuses = mutableMapOf<String, String>()
     private var hasLoadedInitialBroadcastNotices = false
     private var hasLoadedInitialPersonalNotices = false
     private val knownRenterNoticeIds = mutableSetOf<String>()
@@ -159,6 +166,9 @@ class FirestoreSyncRepository(
 
     private val _pendingMeterSubmissions = MutableStateFlow<List<MeterSubmissionItem>>(emptyList())
     val pendingMeterSubmissions: StateFlow<List<MeterSubmissionItem>> = _pendingMeterSubmissions.asStateFlow()
+
+    private val _pendingVacateRequests = MutableStateFlow<List<VacateRequestItem>>(emptyList())
+    val pendingVacateRequests: StateFlow<List<VacateRequestItem>> = _pendingVacateRequests.asStateFlow()
 
     private val _ownerAgreements = MutableStateFlow<Map<Int, RentAgreementDoc>>(emptyMap())
     val ownerAgreements: StateFlow<Map<Int, RentAgreementDoc>> = _ownerAgreements.asStateFlow()
@@ -510,6 +520,34 @@ class FirestoreSyncRepository(
                     parseOwnerNoticeFromDoc(doc, userId)
                 }.sortedByDescending { it.createdAt }
                 _ownerNotices.value = parsed
+            }
+
+        // Live listener for Renter-Initiated Vacate Requests (notifies Owner on new PENDING requests)
+        hasLoadedInitialOwnerVacates = false
+        knownOwnerVacateIds.clear()
+        vacateRequestsListener = userDocRef.collection("vacate_requests")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val allParsed = snapshot.documents.mapNotNull { doc ->
+                    parseVacateRequestFromDoc(doc, userId)
+                }.sortedByDescending { it.createdAt }
+                val pendingOnly = allParsed.filter { it.isPending }
+                _pendingVacateRequests.value = pendingOnly
+
+                if (!hasLoadedInitialOwnerVacates) {
+                    hasLoadedInitialOwnerVacates = true
+                    knownOwnerVacateIds.addAll(allParsed.map { it.requestId })
+                } else {
+                    val ctx = context
+                    pendingOnly.forEach { req ->
+                        if (req.requestId !in knownOwnerVacateIds) {
+                            knownOwnerVacateIds.add(req.requestId)
+                            if (ctx != null) {
+                                SystemNotificationHelper.notifyOwnerNewVacateRequest(ctx, req)
+                            }
+                        }
+                    }
+                }
             }
     }
 
@@ -1032,6 +1070,7 @@ class FirestoreSyncRepository(
         agreementsListener?.remove()
         issuesListener?.remove()
         noticesListener?.remove()
+        vacateRequestsListener?.remove()
         userProfileListener = null
         roomListener = null
         renterListener = null
@@ -1044,13 +1083,17 @@ class FirestoreSyncRepository(
         agreementsListener = null
         issuesListener = null
         noticesListener = null
+        vacateRequestsListener = null
         _pendingJoinRequests.value = emptyList()
         _pendingMeterSubmissions.value = emptyList()
+        _pendingVacateRequests.value = emptyList()
         _ownerAgreements.value = emptyMap()
         _ownerIssues.value = emptyList()
         _ownerNotices.value = emptyList()
         hasLoadedInitialOwnerIssues = false
         knownOwnerIssueIds.clear()
+        hasLoadedInitialOwnerVacates = false
+        knownOwnerVacateIds.clear()
         hasCompletedInitialPull = false
         currentUserId = null
     }
@@ -2155,6 +2198,50 @@ class FirestoreSyncRepository(
         }
     }
 
+    suspend fun updateRenterLinkRoomNumber(renterUid: String, newRoomNumber: String): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (renterUid.isBlank() || newRoomNumber.isBlank()) return Result.success(Unit)
+        return try {
+            firestoreDb.collection("renter_links").document(renterUid)
+                .set(
+                    mapOf(
+                        "roomNumber" to newRoomNumber.trim().take(40),
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FirestoreSync", "Error updating renter link roomNumber: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAgreementRoomNumberIfPresent(ownerUid: String, renterId: Int, newRoomNumber: String) {
+        val firestoreDb = db ?: return
+        if (ownerUid.isBlank() || renterId <= 0 || newRoomNumber.isBlank()) return
+        try {
+            val docRef = firestoreDb.collection("users").document(ownerUid)
+                .collection("agreements").document(renterId.toString())
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.set(
+                    mapOf(
+                        "roomNumber" to newRoomNumber.trim().take(40),
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FirestoreSync", "Optional agreement roomNumber sync skipped: ${e.message}")
+        }
+    }
+
     fun optimisticallyRemovePendingMeterSubmission(submissionId: String) {
         if (submissionId.isBlank()) return
         _pendingMeterSubmissions.value = _pendingMeterSubmissions.value
@@ -2668,6 +2755,33 @@ class FirestoreSyncRepository(
                 latestPersonalNotices = parsed
                 mergeAndNotifyRenterNotices(isBroadcastSource = false)
             }
+
+        // Renter Vacate Requests listener (scoped to renterUid — single-field index)
+        hasLoadedInitialRenterVacates = false
+        knownRenterVacateStatuses.clear()
+        renterVacateRequestsListener = ownerDocRef.collection("vacate_requests")
+            .whereEqualTo("renterUid", renterUid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { doc ->
+                    parseVacateRequestFromDoc(doc, ownerUid)
+                }.sortedByDescending { it.createdAt }
+                _renterPortalState.value = _renterPortalState.value.copy(myVacateRequests = parsed)
+
+                if (!hasLoadedInitialRenterVacates) {
+                    hasLoadedInitialRenterVacates = true
+                    parsed.forEach { knownRenterVacateStatuses[it.requestId] = it.status }
+                } else {
+                    val ctx = context
+                    parsed.forEach { req ->
+                        val prev = knownRenterVacateStatuses[req.requestId]
+                        if (prev != null && prev != req.status && (req.isApproved || req.isDeclined) && ctx != null) {
+                            SystemNotificationHelper.notifyRenterVacateDecision(ctx, req)
+                        }
+                        knownRenterVacateStatuses[req.requestId] = req.status
+                    }
+                }
+            }
     }
 
     private fun mergeAndNotifyRenterNotices(isBroadcastSource: Boolean) {
@@ -2731,6 +2845,7 @@ class FirestoreSyncRepository(
         renterIssuesListener?.remove()
         renterBroadcastNoticesListener?.remove()
         renterPersonalNoticesListener?.remove()
+        renterVacateRequestsListener?.remove()
         renterLinkedOwnerProfileListener = null
         renterLinkedRenterDocListener = null
         renterPortalBillsListener = null
@@ -2740,8 +2855,11 @@ class FirestoreSyncRepository(
         renterIssuesListener = null
         renterBroadcastNoticesListener = null
         renterPersonalNoticesListener = null
+        renterVacateRequestsListener = null
         hasLoadedInitialRenterIssues = false
         knownRenterIssueStatuses.clear()
+        hasLoadedInitialRenterVacates = false
+        knownRenterVacateStatuses.clear()
         hasLoadedInitialBroadcastNotices = false
         hasLoadedInitialPersonalNotices = false
         knownRenterNoticeIds.clear()
@@ -4215,6 +4333,154 @@ class FirestoreSyncRepository(
             throw e
         } catch (e: Exception) {
             Log.e("FirestoreSync", "deleteOwnerNotice failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== RENTER VACATE REQUESTS ====================
+
+    private fun parseVacateRequestFromDoc(doc: DocumentSnapshot, ownerUid: String): VacateRequestItem? {
+        val id = doc.getString("requestId")?.ifBlank { null } ?: doc.id
+        val moveOutDate = doc.getString("requestedMoveOutDate").orEmpty()
+        val renterId = (doc.get("renterId") as? Number)?.toInt() ?: 0
+        if (renterId <= 0 || moveOutDate.isBlank()) return null
+        return VacateRequestItem(
+            requestId = id,
+            ownerUid = doc.getString("ownerUid")?.ifBlank { null } ?: ownerUid,
+            renterUid = doc.getString("renterUid").orEmpty(),
+            renterId = renterId,
+            renterName = doc.getString("renterName").orEmpty(),
+            roomNumber = doc.getString("roomNumber").orEmpty(),
+            requestedMoveOutDate = moveOutDate,
+            reason = doc.getString("reason").orEmpty(),
+            pendingDueSnapshot = (doc.get("pendingDueSnapshot") as? Number)?.toDouble() ?: 0.0,
+            securityPaidSnapshot = (doc.get("securityPaidSnapshot") as? Number)?.toDouble() ?: 0.0,
+            status = doc.getString("status")?.ifBlank { null } ?: "PENDING",
+            ownerNote = doc.getString("ownerNote").orEmpty(),
+            createdAt = (doc.get("createdAt") as? Number)?.toLong() ?: 0L,
+            reviewedAt = (doc.get("reviewedAt") as? Number)?.toLong()
+        )
+    }
+
+    suspend fun submitVacateRequest(
+        ownerUid: String,
+        renterUid: String,
+        renterId: Int,
+        renterName: String,
+        roomNumber: String,
+        requestedMoveOutDate: String,
+        reason: String,
+        pendingDueSnapshot: Double,
+        securityPaidSnapshot: Double
+    ): Result<VacateRequestItem> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || renterUid.isBlank() || renterId <= 0) {
+            return Result.failure(IllegalArgumentException("Active property link required"))
+        }
+        val cleanDate = requestedMoveOutDate.trim().take(40)
+        if (cleanDate.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please select a move-out date"))
+        }
+        val cleanReason = reason.trim().take(500)
+        val now = System.currentTimeMillis()
+        val requestId = "vac_${renterId}_$now"
+        val payload = hashMapOf<String, Any?>(
+            "requestId" to requestId,
+            "ownerUid" to ownerUid,
+            "renterUid" to renterUid,
+            "renterId" to renterId,
+            "renterName" to renterName.trim().take(120),
+            "roomNumber" to roomNumber.trim().take(40),
+            "requestedMoveOutDate" to cleanDate,
+            "reason" to cleanReason,
+            "pendingDueSnapshot" to pendingDueSnapshot.coerceAtLeast(0.0),
+            "securityPaidSnapshot" to securityPaidSnapshot.coerceAtLeast(0.0),
+            "status" to "PENDING",
+            "ownerNote" to "",
+            "createdAt" to now,
+            "reviewedAt" to null
+        )
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("vacate_requests").document(requestId)
+                .set(payload)
+                .await()
+            Result.success(
+                VacateRequestItem(
+                    requestId = requestId,
+                    ownerUid = ownerUid,
+                    renterUid = renterUid,
+                    renterId = renterId,
+                    renterName = renterName.trim().take(120),
+                    roomNumber = roomNumber.trim().take(40),
+                    requestedMoveOutDate = cleanDate,
+                    reason = cleanReason,
+                    pendingDueSnapshot = pendingDueSnapshot.coerceAtLeast(0.0),
+                    securityPaidSnapshot = securityPaidSnapshot.coerceAtLeast(0.0),
+                    status = "PENDING",
+                    ownerNote = "",
+                    createdAt = now,
+                    reviewedAt = null
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "submitVacateRequest failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelVacateRequest(ownerUid: String, requestId: String): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || requestId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid vacate request reference"))
+        }
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("vacate_requests").document(requestId)
+                .update(
+                    mapOf(
+                        "status" to "CANCELLED",
+                        "reviewedAt" to System.currentTimeMillis()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "cancelVacateRequest failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewVacateRequest(
+        ownerUid: String,
+        requestId: String,
+        approved: Boolean,
+        ownerNote: String = ""
+    ): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || requestId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid vacate request reference"))
+        }
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("vacate_requests").document(requestId)
+                .update(
+                    mapOf(
+                        "status" to if (approved) "APPROVED" else "DECLINED",
+                        "ownerNote" to ownerNote.trim().take(400),
+                        "reviewedAt" to System.currentTimeMillis()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "reviewVacateRequest failed: ${e.message}", e)
             Result.failure(e)
         }
     }

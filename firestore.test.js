@@ -1017,4 +1017,96 @@ test("Owner Notice Board enforces broadcast (ALL) + strictly isolated PERSONAL n
   );
 });
 
+// ==================== 8. VACATE REQUESTS & ROOM REASSIGNMENT LINK SYNC ====================
+
+test("Renter Vacate Requests allow active renter create/cancel, owner approve/decline, and block cross-tenant access", async () => {
+  await seedLinkedProperty();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const renterDb = testEnv.authenticatedContext(RENTER_UID).firestore();
+  const otherRenterDb = testEnv.authenticatedContext(OTHER_RENTER_UID).firestore();
+
+  const vacatePayload = {
+    requestId: "vac_1_1700030000",
+    ownerUid: OWNER_UID,
+    renterUid: RENTER_UID,
+    renterId: 1,
+    renterName: "Rohit Verma",
+    roomNumber: "101",
+    requestedMoveOutDate: "30 Nov 2026",
+    reason: "Relocating for new job",
+    pendingDueSnapshot: 0,
+    securityPaidSnapshot: 6000,
+    status: "PENDING",
+    ownerNote: "",
+    createdAt: 1700030000000,
+    reviewedAt: null,
+  };
+
+  // Renter cannot forge APPROVED status
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc("vac_fake").set({
+      ...vacatePayload,
+      requestId: "vac_fake",
+      status: "APPROVED",
+    })
+  );
+
+  // Active renter creates PENDING vacate request
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacatePayload.requestId).set(vacatePayload)
+  );
+
+  // Scoped reads succeed for owner and creator renter; denied for other renter
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("vacate_requests").get()
+  );
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").where("renterUid", "==", RENTER_UID).get()
+  );
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacatePayload.requestId).get()
+  );
+
+  // Renter cannot approve their own vacate request
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacatePayload.requestId).update({
+      status: "APPROVED",
+      reviewedAt: 1700031000000,
+    })
+  );
+
+  // Owner declines with note
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacatePayload.requestId).update({
+      status: "DECLINED",
+      ownerNote: "Please clear electricity bill before vacating",
+      reviewedAt: 1700031500000,
+    })
+  );
+
+  // Renter creates another PENDING vacate request and cancels it cleanly
+  const vacate2 = { ...vacatePayload, requestId: "vac_1_1700032000" };
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacate2.requestId).set(vacate2)
+  );
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("vacate_requests").doc(vacate2.requestId).update({
+      status: "CANCELLED",
+      reviewedAt: 1700032500000,
+    })
+  );
+
+  // Owner updates renter_links roomNumber seamlessly during Reassign / Shift Room
+  await assertSucceeds(
+    ownerDb.collection("renter_links").doc(RENTER_UID).set(
+      {
+        roomNumber: "105",
+        updatedAt: 1700033000000,
+      },
+      { merge: true }
+    )
+  );
+});
+
+
 
