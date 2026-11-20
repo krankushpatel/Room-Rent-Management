@@ -61,6 +61,7 @@ class GoogleDriveRepository(private val context: Context) {
         const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val ROOT_FOLDER_NAME = "SmartRentManager"
         const val DOCS_FOLDER_NAME = "Tenant_Documents"
+        const val AGREEMENTS_FOLDER_NAME = "Rent_Agreements"
         const val METER_FOLDER_NAME = "Meter_Readings"
         const val BACKUP_FOLDER_NAME = "App_Data_Backup"
         private const val TAG = "GoogleDriveRepo"
@@ -609,6 +610,52 @@ class GoogleDriveRepository(private val context: Context) {
             Log.e(TAG, "uploadFileToDrive error for $fileName: ${e.message}", e)
         }
         return@withContext null
+    }
+
+    /**
+     * Uploads an HD Rent Agreement PDF into Owner's personal Google Drive at:
+     * `SmartRentManager/Tenant_Documents/Rent_Agreements/`.
+     * Returns Pair(driveFileId, driveWebViewLink) on success, or null if Drive is not linked/unavailable.
+     */
+    suspend fun uploadRentAgreementPdf(
+        renterId: Int,
+        renterName: String,
+        roomNumber: String,
+        pdfFile: File
+    ): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (!appPreferences.isGoogleDriveSyncEnabled) return@withContext null
+        if (!pdfFile.exists() || pdfFile.length() == 0L) return@withContext null
+        try {
+            val token = getAccessToken() ?: return@withContext null
+            val folders = getAppFolderHierarchy(token) ?: return@withContext null
+            val docsFolderId = folders["docs"] ?: folders["root"] ?: return@withContext null
+            val agreementsFolderId = findOrCreateFolder(AGREEMENTS_FOLDER_NAME, docsFolderId, token) ?: docsFolderId
+
+            val safeName = renterName.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(24).ifBlank { "Tenant" }
+            val safeRoom = roomNumber.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(12)
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.ENGLISH).format(java.util.Date())
+            val driveFileName = "Agreement_${safeName}_Room${safeRoom}_R${renterId}_$stamp.pdf"
+
+            val bytes = pdfFile.readBytes()
+            val fileId = uploadFileToDrive(
+                token = token,
+                targetFolderId = agreementsFolderId,
+                fileName = driveFileName,
+                mimeType = "application/pdf",
+                fileBytes = bytes
+            )
+            if (!fileId.isNullOrBlank()) {
+                appPreferences.googleDriveLastSync = System.currentTimeMillis()
+                val viewLink = "https://drive.google.com/file/d/$fileId/view"
+                Log.i(TAG, "Uploaded Rent Agreement PDF to Owner Drive: $driveFileName ($fileId)")
+                fileId to viewLink
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "uploadRentAgreementPdf skipped/failed: ${e.message}")
+            null
+        }
     }
 
     private fun computeShortSha256(bytes: ByteArray): String {

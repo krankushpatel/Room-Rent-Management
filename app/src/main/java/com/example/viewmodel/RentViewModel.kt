@@ -16,17 +16,26 @@ import com.example.data.model.ExpenseEntity
 import com.example.data.model.JoinRequestItem
 import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.OwnerJoinApprovalEdit
+import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.OwnerPropertyPreview
 import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
+import com.example.data.model.PropertyLocationData
+import com.example.data.model.PublicPropertyListing
+import com.example.data.model.RentAgreementDoc
 import com.example.data.model.RenterEntity
 import com.example.data.model.RenterJoinApplication
 import com.example.data.model.RenterPortalState
 import com.example.data.model.RoomEntity
+import com.example.data.model.TenantIssueItem
 import com.example.util.FileCompressionUtils
+import com.example.util.PreparedAgreementPdf
+import com.example.util.PropertyLocationUtils
+import com.example.util.RentAgreementPdfUtils
 import com.example.util.RentBillingUtils
 import com.example.util.RenterKycSubmission
 import com.example.util.RenterKycUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -86,6 +95,9 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     private val _ownerPropertyCode = MutableStateFlow(appPreferences.ownerPropertyCode)
     val ownerPropertyCode: StateFlow<String> = _ownerPropertyCode.asStateFlow()
 
+    private val _ownerPropertyLocation = MutableStateFlow(appPreferences.getPropertyLocation())
+    val ownerPropertyLocation: StateFlow<PropertyLocationData> = _ownerPropertyLocation.asStateFlow()
+
     private val _userRole = MutableStateFlow(appPreferences.userRole)
     val userRole: StateFlow<String> = _userRole.asStateFlow()
 
@@ -118,10 +130,36 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
     val pendingMeterSubmissions: StateFlow<List<MeterSubmissionItem>>
     val pendingApprovalCount: StateFlow<Int>
 
+    val ownerAgreements: StateFlow<Map<Int, RentAgreementDoc>>
+    val ownerIssues: StateFlow<List<TenantIssueItem>>
+    val ownerNotices: StateFlow<List<OwnerNoticeItem>>
+    val openIssueCount: StateFlow<Int>
+
     val renterPortalState: StateFlow<RenterPortalState>
+
+    private val _lastSeenNoticeTimestamp = MutableStateFlow(appPreferences.lastSeenNoticeTimestamp)
+    val unreadRenterNoticeCount: StateFlow<Int>
+
+    private val _isAgreementUploading = MutableStateFlow(false)
+    val isAgreementUploading: StateFlow<Boolean> = _isAgreementUploading.asStateFlow()
+
+    private val _isCommsActionLoading = MutableStateFlow(false)
+    val isCommsActionLoading: StateFlow<Boolean> = _isCommsActionLoading.asStateFlow()
 
     private val _isRenterActionLoading = MutableStateFlow(false)
     val isRenterActionLoading: StateFlow<Boolean> = _isRenterActionLoading.asStateFlow()
+
+    private val _nearbyProperties = MutableStateFlow<List<PublicPropertyListing>>(emptyList())
+    val nearbyProperties: StateFlow<List<PublicPropertyListing>> = _nearbyProperties.asStateFlow()
+
+    private val _isSearchingNearby = MutableStateFlow(false)
+    val isSearchingNearby: StateFlow<Boolean> = _isSearchingNearby.asStateFlow()
+
+    private val _nearbySearchError = MutableStateFlow<String?>(null)
+    val nearbySearchError: StateFlow<String?> = _nearbySearchError.asStateFlow()
+
+    private val _hasSearchedNearby = MutableStateFlow(false)
+    val hasSearchedNearby: StateFlow<Boolean> = _hasSearchedNearby.asStateFlow()
 
     private val _isDeletingAccount = MutableStateFlow(false)
     val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
@@ -164,7 +202,16 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
         pendingApprovalCount = combine(pendingJoinRequests, pendingMeterSubmissions) { reqs, subs ->
             reqs.size + subs.size
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+        ownerAgreements = firestoreSync.ownerAgreements
+        ownerIssues = firestoreSync.ownerIssues
+        ownerNotices = firestoreSync.ownerNotices
+        openIssueCount = ownerIssues
+            .map { list -> list.count { it.isOpen || it.isInProgress } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
         renterPortalState = firestoreSync.renterPortalState
+        unreadRenterNoticeCount = combine(renterPortalState, _lastSeenNoticeTimestamp) { state, lastSeen ->
+            state.notices.count { it.createdAt > lastSeen }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
         allRooms = repository.allRooms
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -305,6 +352,19 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                                     }
                                     AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
                                 }
+                            },
+                            onLocationSync = { cloudLocation ->
+                                if (cloudLocation.updatedAt >= _ownerPropertyLocation.value.updatedAt || !_ownerPropertyLocation.value.isConfigured) {
+                                    _ownerPropertyLocation.value = cloudLocation
+                                    appPreferences.savePropertyLocation(cloudLocation)
+                                }
+                            },
+                            onUpiSync = { cloudUpi ->
+                                val clean = cloudUpi.trim()
+                                if (clean.isNotBlank() && clean != _landlordUpiId.value) {
+                                    _landlordUpiId.value = clean
+                                    appPreferences.landlordUpiId = clean
+                                }
                             }
                         )
                         // Restore existing cloud Property Code or atomically claim a unique 4-digit + 4-letter code
@@ -325,6 +385,31 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     firestoreSync.stopSync()
                     firestoreSync.stopRenterPortalSync()
+                }
+            }
+        }
+
+        // Auto-keep `public_properties/{ownerUid}` in sync whenever an opted-in owner's rooms,
+        // location, or name change (auto-hides if toggled OFF or all rooms become occupied).
+        viewModelScope.launch {
+            combine(
+                combine(currentUser, userRole, hasCompletedWelcome, ::Triple),
+                combine(_ownerPropertyLocation, allRooms, _landlordName, ::Triple)
+            ) { authTriple, propTriple ->
+                Pair(authTriple, propTriple)
+            }.collectLatest { (authTriple, propTriple) ->
+                val (user, role, welcomed) = authTriple
+                val (location, rooms, ownerName) = propTriple
+                if (user != null && !user.isGuest && welcomed && role == "OWNER" && !_isCheckingAccountRole.value) {
+                    if (location.isPubliclyListed || location.updatedAt > 0L) {
+                        delay(450L)
+                        firestoreSync.syncPublicPropertyListing(
+                            ownerUid = user.uid,
+                            ownerName = ownerName,
+                            location = location,
+                            rooms = rooms
+                        )
+                    }
                 }
             }
         }
@@ -398,18 +483,32 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 val result = firestoreSync.pullAllDataFromCloud(
                     userId = user.uid,
-                    pruneRemoteDeletions = true
-                ) { cloudName, cloudPhoto ->
-                    if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
-                        _landlordName.value = cloudName
-                        appPreferences.landlordName = cloudName
-                        if (cloudPhoto.isNotBlank()) {
-                            _landlordPhotoUrl.value = cloudPhoto
-                            appPreferences.landlordPhotoUrl = cloudPhoto
+                    pruneRemoteDeletions = true,
+                    onProfileSync = { cloudName, cloudPhoto ->
+                        if (cloudName.isNotBlank() && cloudName != _landlordName.value) {
+                            _landlordName.value = cloudName
+                            appPreferences.landlordName = cloudName
+                            if (cloudPhoto.isNotBlank()) {
+                                _landlordPhotoUrl.value = cloudPhoto
+                                appPreferences.landlordPhotoUrl = cloudPhoto
+                            }
+                            AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
                         }
-                        AuthManager.getInstance().updateUserProfile(cloudName, cloudPhoto)
+                    },
+                    onLocationSync = { cloudLocation ->
+                        if (cloudLocation.updatedAt >= _ownerPropertyLocation.value.updatedAt || !_ownerPropertyLocation.value.isConfigured) {
+                            _ownerPropertyLocation.value = cloudLocation
+                            appPreferences.savePropertyLocation(cloudLocation)
+                        }
+                    },
+                    onUpiSync = { cloudUpi ->
+                        val clean = cloudUpi.trim()
+                        if (clean.isNotBlank() && clean != _landlordUpiId.value) {
+                            _landlordUpiId.value = clean
+                            appPreferences.landlordUpiId = clean
+                        }
                     }
-                }
+                )
                 result.onSuccess { count ->
                     onResult?.invoke(true, "Restored $count records from cloud")
                 }.onFailure { ex ->
@@ -915,6 +1014,98 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 ownerName = _landlordName.value
             )
         }
+    }
+
+    fun updateOwnerPropertyLocation(
+        location: PropertyLocationData,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val hasValidCoords = PropertyLocationUtils.isValidCoordinates(location.latitude, location.longitude)
+        val trimmedAddr = location.addressLine.trim()
+        val trimmedLandmark = location.landmark.trim()
+        val trimmedCity = location.city.trim()
+        val trimmedPin = location.pincode.filter { it.isDigit() }.take(6)
+        val hasAnyLocation = hasValidCoords || trimmedAddr.isNotBlank() || trimmedLandmark.isNotBlank() ||
+            trimmedCity.isNotBlank() || trimmedPin.isNotBlank()
+
+        val normalized = location.copy(
+            latitude = if (hasValidCoords) location.latitude else null,
+            longitude = if (hasValidCoords) location.longitude else null,
+            geohash = if (hasValidCoords) {
+                location.geohash.ifBlank {
+                    PropertyLocationUtils.encodeGeohash(location.latitude!!, location.longitude!!)
+                }
+            } else {
+                ""
+            },
+            accuracyMeters = if (hasValidCoords) location.accuracyMeters else null,
+            addressLine = trimmedAddr,
+            landmark = trimmedLandmark,
+            city = trimmedCity,
+            pincode = trimmedPin,
+            propertyTitle = location.propertyTitle.trim().take(120),
+            contactPhone = location.contactPhone.filter { it.isDigit() || it == '+' }.take(15),
+            isPubliclyListed = location.isPubliclyListed && hasAnyLocation,
+            allowPublicContact = location.allowPublicContact,
+            updatedAt = System.currentTimeMillis()
+        )
+
+        appPreferences.savePropertyLocation(normalized)
+        _ownerPropertyLocation.value = normalized
+
+        val user = currentUser.value
+        if (user != null && !user.isGuest && _userRole.value == "OWNER") {
+            firestoreSync.pushOwnerPropertyLocation(
+                location = normalized,
+                targetUserId = user.uid,
+                onResult = onResult
+            )
+            viewModelScope.launch {
+                firestoreSync.syncPublicPropertyListing(
+                    ownerUid = user.uid,
+                    ownerName = _landlordName.value,
+                    location = normalized,
+                    rooms = allRooms.value
+                )
+            }
+        } else {
+            onResult?.invoke(true, "Saved locally")
+        }
+    }
+
+    // ==================== RENTER NEARBY VACANT ROOM DISCOVERY ====================
+
+    fun searchNearbyVacantRooms(
+        userLat: Double? = null,
+        userLng: Double? = null,
+        radiusKm: Double = 10.0,
+        queryText: String = ""
+    ) {
+        viewModelScope.launch {
+            _isSearchingNearby.value = true
+            _nearbySearchError.value = null
+            try {
+                val result = firestoreSync.searchNearbyPublicProperties(
+                    userLat = userLat,
+                    userLng = userLng,
+                    radiusKm = radiusKm,
+                    queryText = queryText
+                )
+                result.onSuccess { list ->
+                    _nearbyProperties.value = list
+                    _hasSearchedNearby.value = true
+                }.onFailure { err ->
+                    _nearbySearchError.value = err.localizedMessage ?: "Failed to search nearby rooms"
+                    _hasSearchedNearby.value = true
+                }
+            } finally {
+                _isSearchingNearby.value = false
+            }
+        }
+    }
+
+    fun clearNearbySearchError() {
+        _nearbySearchError.value = null
     }
 
     // ==================== RENTER PORTAL ACTIONS ====================
@@ -1822,6 +2013,11 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             appPreferences.renterPhone = ""
             _ownerPropertyCode.value = ""
             appPreferences.ownerPropertyCode = ""
+            _ownerPropertyLocation.value = PropertyLocationData()
+            appPreferences.clearPropertyLocation()
+            _nearbyProperties.value = emptyList()
+            _nearbySearchError.value = null
+            _hasSearchedNearby.value = false
             _isCheckingAccountRole.value = false
             synchronized(meterApprovalLock) {
                 inFlightMeterSubmissionIds.clear()
@@ -1895,6 +2091,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                     val app = getApplication<Application>()
                     File(app.filesDir, "meter_photos").deleteRecursively()
                     File(app.filesDir, "synced_renter_docs").deleteRecursively()
+                    File(app.filesDir, "agreements").deleteRecursively()
                 } catch (_: Exception) {}
 
                 googleDriveRepo.resetDriveSession()
@@ -1912,6 +2109,11 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 _landlordPhotoUrl.value = "avatar_1"
                 _landlordUpiId.value = ""
                 _ownerPropertyCode.value = ""
+                _ownerPropertyLocation.value = PropertyLocationData()
+                _nearbyProperties.value = emptyList()
+                _nearbySearchError.value = null
+                _hasSearchedNearby.value = false
+                _lastSeenNoticeTimestamp.value = 0L
                 _isGoogleDriveSyncEnabled.value = false
                 _notificationsEnabled.value = true
                 _dailyDueRemindersEnabled.value = true
@@ -1925,6 +2127,252 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isDeletingAccount.value = false
             }
+        }
+    }
+
+    // ==================== RENT AGREEMENTS, TENANT ISSUES & OWNER NOTICES ====================
+
+    fun uploadRentAgreement(
+        renter: RenterEntity,
+        prepared: PreparedAgreementPdf,
+        startDate: String,
+        endDate: String,
+        noticePeriod: String,
+        notes: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Google Sign-In required to save and share Rent Agreements")
+            return
+        }
+        if (_isAgreementUploading.value) return
+        viewModelScope.launch {
+            _isAgreementUploading.value = true
+            try {
+                // 1. Upload HD copy to Owner's Google Drive (SmartRentManager/Tenant_Documents/Rent_Agreements/) if Drive is linked
+                val driveResult = googleDriveRepo.uploadRentAgreementPdf(
+                    renterId = renter.id,
+                    renterName = renter.fullName,
+                    roomNumber = renter.roomNumber,
+                    pdfFile = prepared.hdFile
+                )
+
+                val endDateMs = RentAgreementPdfUtils.parseDisplayDateToMs(endDate)
+                val agreement = RentAgreementDoc(
+                    renterId = renter.id,
+                    ownerUid = user.uid,
+                    renterName = renter.fullName,
+                    roomNumber = renter.roomNumber,
+                    fileName = prepared.fileName,
+                    mimeType = "application/pdf",
+                    pageCount = prepared.pageCount,
+                    fileSizeBytes = prepared.fileSizeBytes,
+                    pdfBase64 = prepared.compactPdfBase64,
+                    driveFileId = driveResult?.first.orEmpty(),
+                    driveWebViewLink = driveResult?.second.orEmpty(),
+                    startDate = startDate.trim(),
+                    endDate = endDate.trim(),
+                    endDateMs = endDateMs,
+                    noticePeriod = noticePeriod.trim(),
+                    notes = notes.trim(),
+                    renterAcknowledged = false,
+                    acknowledgedAt = 0L,
+                    localFilePath = prepared.hdFile.absolutePath
+                )
+
+                val saveResult = firestoreSync.saveRentAgreement(user.uid, agreement)
+                saveResult.onSuccess {
+                    val driveSuffix = if (driveResult != null) " + backed up to your Google Drive!" else "!"
+                    onResult(true, "Rent Agreement uploaded & synced with tenant$driveSuffix")
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to save Rent Agreement")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.localizedMessage ?: "Agreement upload failed")
+            } finally {
+                _isAgreementUploading.value = false
+            }
+        }
+    }
+
+    fun deleteRentAgreement(renterId: Int, onResult: (Boolean, String) -> Unit) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Cloud account required")
+            return
+        }
+        viewModelScope.launch {
+            _isAgreementUploading.value = true
+            try {
+                val res = firestoreSync.deleteRentAgreement(user.uid, renterId)
+                res.onSuccess { onResult(true, "Rent Agreement deleted") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Delete failed") }
+            } finally {
+                _isAgreementUploading.value = false
+            }
+        }
+    }
+
+    fun acknowledgeMyRentAgreement(onResult: (Boolean, String) -> Unit) {
+        val link = renterPortalState.value.linkInfo
+        if (link == null || link.ownerUid.isBlank() || link.renterId <= 0) {
+            onResult(false, "Active property link required")
+            return
+        }
+        viewModelScope.launch {
+            _isRenterActionLoading.value = true
+            try {
+                val res = firestoreSync.acknowledgeRentAgreement(link.ownerUid, link.renterId)
+                res.onSuccess { onResult(true, "Agreement acknowledged!") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Could not acknowledge agreement") }
+            } finally {
+                _isRenterActionLoading.value = false
+            }
+        }
+    }
+
+    fun submitTenantIssue(
+        category: String,
+        urgency: String,
+        title: String,
+        description: String,
+        photoUri: String?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        val state = renterPortalState.value
+        val link = state.linkInfo
+        val renter = state.linkedRenter
+        if (user == null || user.isGuest || link == null || link.status != "ACTIVE" || link.ownerUid.isBlank() || link.renterId <= 0) {
+            onResult(false, "Active landlord connection required to raise an issue")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.submitTenantIssue(
+                    ownerUid = link.ownerUid,
+                    renterUid = user.uid,
+                    renterId = link.renterId,
+                    renterName = renter?.fullName?.ifBlank { null } ?: link.renterName.ifBlank { user.displayName },
+                    roomNumber = renter?.roomNumber?.ifBlank { null } ?: link.roomNumber,
+                    category = category,
+                    urgency = urgency,
+                    title = title,
+                    description = description,
+                    photoUri = photoUri
+                )
+                res.onSuccess { onResult(true, "Issue raised! Owner has been notified.") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Failed to submit issue") }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun updateTenantIssueStatus(
+        issueId: String,
+        newStatus: String,
+        ownerReply: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Cloud account required")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.updateTenantIssue(user.uid, issueId, newStatus, ownerReply)
+                res.onSuccess { onResult(true, "Issue updated") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Failed to update issue") }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun deleteTenantIssue(ownerUid: String, issueId: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.deleteTenantIssue(ownerUid, issueId)
+                res.onSuccess { onResult(true, "Issue removed") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Failed to remove issue") }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun sendOwnerNotice(
+        title: String,
+        message: String,
+        priority: String,
+        targetType: String,
+        targetRenter: RenterEntity?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Google Sign-In required to send notices")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.sendOwnerNotice(
+                    ownerUid = user.uid,
+                    ownerName = _landlordName.value,
+                    title = title,
+                    message = message,
+                    priority = priority,
+                    targetType = targetType,
+                    targetRenterId = targetRenter?.id,
+                    targetRenterName = targetRenter?.fullName.orEmpty(),
+                    targetRoomNumber = targetRenter?.roomNumber.orEmpty()
+                )
+                res.onSuccess { notice ->
+                    val audience = if (notice.isPersonal) {
+                        "Room ${notice.targetRoomNumber} (${notice.targetRenterName})"
+                    } else {
+                        "all active renters"
+                    }
+                    onResult(true, "Notice sent to $audience!")
+                }.onFailure { err ->
+                    onResult(false, err.localizedMessage ?: "Failed to send notice")
+                }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun deleteOwnerNotice(noticeId: String, onResult: (Boolean, String) -> Unit) {
+        val user = currentUser.value
+        if (user == null || user.isGuest) {
+            onResult(false, "Cloud account required")
+            return
+        }
+        viewModelScope.launch {
+            _isCommsActionLoading.value = true
+            try {
+                val res = firestoreSync.deleteOwnerNotice(user.uid, noticeId)
+                res.onSuccess { onResult(true, "Notice deleted") }
+                    .onFailure { onResult(false, it.localizedMessage ?: "Failed to delete notice") }
+            } finally {
+                _isCommsActionLoading.value = false
+            }
+        }
+    }
+
+    fun markRenterNoticesSeen() {
+        val latestTs = renterPortalState.value.notices.maxOfOrNull { it.createdAt } ?: System.currentTimeMillis()
+        if (latestTs > _lastSeenNoticeTimestamp.value) {
+            appPreferences.lastSeenNoticeTimestamp = latestTs
+            _lastSeenNoticeTimestamp.value = latestTs
         }
     }
 }

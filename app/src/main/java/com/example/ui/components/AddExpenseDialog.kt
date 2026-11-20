@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -7,7 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,22 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import com.example.ui.theme.*
-
-@Composable
-private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color(0xFF0F172A),
-    unfocusedTextColor = Color(0xFF0F172A),
-    focusedLabelColor = AccentBlue,
-    unfocusedLabelColor = Slate700,
-    focusedPlaceholderColor = Color(0xFF94A3B8),
-    unfocusedPlaceholderColor = Color(0xFF94A3B8),
-    focusedBorderColor = AccentBlue,
-    unfocusedBorderColor = Color(0xFFCBD5E1),
-    focusedContainerColor = Color.White,
-    unfocusedContainerColor = Color.White
-)
+import com.example.ui.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,222 +29,221 @@ fun AddExpenseDialog(
     onDismiss: () -> Unit,
     onSaveExpense: (amount: Double, category: String, notes: String) -> Unit
 ) {
+    val isHindi = selectedLanguage == "HI"
+    val colors = AppTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     var amountText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Maintenance") }
     var expandedCategoryDropdown by remember { mutableStateOf(false) }
     var notesText by remember { mutableStateOf("") }
 
     val categories = listOf(
-        "Main Meter Electricity" to if (selectedLanguage == "HI") "⚡ सरकारी मुख्य बिजली बिल (Main Meter)" else "⚡ Main Meter Electricity Bill",
-        "Maintenance" to if (selectedLanguage == "HI") "रखरखाव (Maintenance)" else "Maintenance",
-        "Repair" to if (selectedLanguage == "HI") "मरम्मत (Repair)" else "Repair",
-        "Utility" to if (selectedLanguage == "HI") "उपयोगिता (Utility)" else "Utility",
-        "Electricity Overhead" to if (selectedLanguage == "HI") "बिजली अन्य/कॉमन (Electricity Common)" else "Electricity Overhead",
-        "Water Pump" to if (selectedLanguage == "HI") "वाटर पंप (Water Pump)" else "Water Pump",
-        "Misc" to if (selectedLanguage == "HI") "अन्य (Misc)" else "Misc"
+        "Main Meter Electricity" to if (isHindi) "सरकारी मुख्य बिजली बिल" else "Main Meter Electricity Bill",
+        "Maintenance" to if (isHindi) "रखरखाव" else "Maintenance",
+        "Repair" to if (isHindi) "मरम्मत" else "Repair",
+        "Utility" to if (isHindi) "उपयोगिता" else "Utility",
+        "Electricity Overhead" to if (isHindi) "कॉमन बिजली खर्च" else "Electricity Overhead",
+        "Water Pump" to if (isHindi) "वाटर पंप" else "Water Pump",
+        "Misc" to if (isHindi) "अन्य खर्च" else "Miscellaneous"
     )
 
     val maxNotesLength = 300
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color.White,
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.dialogBg,
+        contentColor = colors.textPrimary,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        modifier = Modifier.testTag("add_expense_dialog")
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp)
-                .testTag("add_expense_dialog")
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
         ) {
-            Column(
+            AppSheetHeader(
+                title = if (isHindi) "नया खर्चा जोड़ें" else "Add Property Expense",
+                subtitle = if (isHindi) "प्रॉपर्टी का खर्च रिकॉर्ड करें" else "Record maintenance & operational costs",
+                icon = Icons.Default.Payments,
+                iconTint = colors.rentDueText,
+                onClose = onDismiss,
+                closeTestTag = "close_expense_dialog"
+            )
+
+            HorizontalDivider(color = colors.borderLight, modifier = Modifier.padding(vertical = 14.dp))
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { input ->
+                    if (input.isEmpty() || input.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                        amountText = input
+                    }
+                },
+                label = { Text(if (isHindi) "रकम (₹)" else "Amount (₹)") },
+                placeholder = { Text("e.g. 1500") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState())
+                    .testTag("expense_amount_input"),
+                colors = appThemeOutlinedTextFieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            ExposedDropdownMenuBox(
+                expanded = expandedCategoryDropdown,
+                onExpandedChange = { expandedCategoryDropdown = !expandedCategoryDropdown },
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Dialog Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFFEE2E2),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Payments,
-                                    contentDescription = null,
-                                    tint = Color(0xFFDC2626),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = if (selectedLanguage == "HI") "नया खर्चा जोड़ें" else "Add Property Expense",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Slate900
-                            )
-                            Text(
-                                text = if (selectedLanguage == "HI") "प्रॉपर्टी का खर्च रिकॉर्ड करें" else "Record maintenance & repairs",
-                                fontSize = 12.sp,
-                                color = Slate700
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("close_expense_dialog")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = Slate700
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = Color(0xFFE2E8F0))
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Amount Field
+                val currentCategoryLabel = categories.find { it.first == selectedCategory }?.second ?: selectedCategory
                 OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { input ->
-                        if (input.isEmpty() || input.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                            amountText = input
+                    value = currentCategoryLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(if (isHindi) "श्रेणी" else "Category") },
+                    leadingIcon = if (selectedCategory == "Main Meter Electricity") {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.ElectricBolt,
+                                contentDescription = null,
+                                tint = colors.powerAmberText
+                            )
                         }
-                    },
-                    label = { Text(if (selectedLanguage == "HI") "रकम (Amount ₹)" else "Amount (₹)") },
-                    placeholder = { Text("e.g. 1500") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    } else null,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCategoryDropdown) },
                     modifier = Modifier
+                        .menuAnchor()
                         .fillMaxWidth()
-                        .testTag("expense_amount_input"),
-                    colors = appOutlinedTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                    singleLine = true
+                        .testTag("expense_category_dropdown"),
+                    colors = appThemeOutlinedTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp)
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Category Dropdown
-                ExposedDropdownMenuBox(
+                ExposedDropdownMenu(
                     expanded = expandedCategoryDropdown,
-                    onExpandedChange = { expandedCategoryDropdown = !expandedCategoryDropdown },
-                    modifier = Modifier.fillMaxWidth()
+                    onDismissRequest = { expandedCategoryDropdown = false },
+                    modifier = Modifier.background(colors.surfaceCard)
                 ) {
-                    val currentCategoryLabel = categories.find { it.first == selectedCategory }?.second ?: selectedCategory
-                    OutlinedTextField(
-                        value = currentCategoryLabel,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(if (selectedLanguage == "HI") "श्रेणी (Category)" else "Category") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCategoryDropdown) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                            .testTag("expense_category_dropdown"),
-                        colors = appOutlinedTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    ExposedDropdownMenu(
-                        expanded = expandedCategoryDropdown,
-                        onDismissRequest = { expandedCategoryDropdown = false },
-                        modifier = Modifier.background(Color(0xFFDADDDE))
-                    ) {
-                        categories.forEach { (catKey, catLabel) ->
-                            DropdownMenuItem(
-                                text = { Text(catLabel, color = Slate900, fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    selectedCategory = catKey
-                                    expandedCategoryDropdown = false
+                    categories.forEach { (catKey, catLabel) ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (catKey == "Main Meter Electricity") {
+                                        Icon(
+                                            imageVector = Icons.Default.ElectricBolt,
+                                            contentDescription = null,
+                                            tint = colors.powerAmberText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = catLabel,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Notes Field (Max 300 Characters)
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = notesText,
-                        onValueChange = { input ->
-                            if (input.length <= maxNotesLength) {
-                                notesText = input
+                            },
+                            onClick = {
+                                selectedCategory = catKey
+                                expandedCategoryDropdown = false
                             }
-                        },
-                        label = { Text(if (selectedLanguage == "HI") "विवरण / नोट्स (Notes)" else "Notes / Description") },
-                        placeholder = { Text(if (selectedLanguage == "HI") "जैसे 'वाटर पंप रिपेयर' या 'बिजली बिल overhead'" else "e.g. Repairing water pump or Electricity bill overhead") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp)
-                            .testTag("expense_notes_input"),
-                        colors = appOutlinedTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
-                        maxLines = 4
-                    )
-                    
-                    // Character Limit Counter
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Text(
-                            text = "${notesText.length} / $maxNotesLength",
-                            fontSize = 11.sp,
-                            color = if (notesText.length >= maxNotesLength) Color(0xFFDC2626) else Slate700,
-                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-                // Action Buttons
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = notesText,
+                    onValueChange = { input ->
+                        if (input.length <= maxNotesLength) {
+                            notesText = input
+                        }
+                    },
+                    label = { Text(if (isHindi) "विवरण / नोट्स" else "Notes / Description") },
+                    placeholder = {
+                        Text(
+                            if (isHindi) "जैसे 'वाटर पंप रिपेयर' या 'बिजली बिल'"
+                            else "e.g. Water pump repair or common electricity"
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 104.dp)
+                        .testTag("expense_notes_input"),
+                    colors = appThemeOutlinedTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    maxLines = 4
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("cancel_expense_button")
-                    ) {
-                        Text(if (selectedLanguage == "HI") "रद्द करें" else "Cancel", color = Slate700)
-                    }
+                    Text(
+                        text = "${notesText.length} / $maxNotesLength",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (notesText.length >= maxNotesLength) colors.rentDueText else colors.textMuted
+                    )
+                }
+            }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-                    val amountVal = amountText.toDoubleOrNull() ?: 0.0
-                    Button(
-                        onClick = {
-                            if (amountVal > 0) {
-                                onSaveExpense(amountVal, selectedCategory, notesText.trim())
-                            }
-                        },
-                        enabled = amountVal > 0,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFDC2626),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("save_expense_button")
-                    ) {
-                        Text(if (selectedLanguage == "HI") "सहेजें (Save)" else "Save Expense", fontWeight = FontWeight.Bold)
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.border),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_expense_button")
+                ) {
+                    Text(if (isHindi) "रद्द करें" else "Cancel", fontWeight = FontWeight.SemiBold)
+                }
+
+                val amountVal = amountText.toDoubleOrNull() ?: 0.0
+                Button(
+                    onClick = {
+                        if (amountVal > 0) {
+                            onSaveExpense(amountVal, selectedCategory, notesText.trim())
+                        }
+                    },
+                    enabled = amountVal > 0,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("save_expense_button")
+                ) {
+                    Text(
+                        text = if (isHindi) "खर्च सेव करें" else "Save Expense",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

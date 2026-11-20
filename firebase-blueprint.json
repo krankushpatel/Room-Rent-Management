@@ -70,6 +70,58 @@
         "lastUpdated": {
           "type": "number",
           "description": "Last profile update epoch ms."
+        },
+        "propertyLatitude": {
+          "type": "number",
+          "description": "Property GPS latitude (-90..90)."
+        },
+        "propertyLongitude": {
+          "type": "number",
+          "description": "Property GPS longitude (-180..180)."
+        },
+        "propertyGeohash": {
+          "type": "string",
+          "description": "Base32 Geohash for nearby discovery."
+        },
+        "propertyAccuracyMeters": {
+          "type": "number",
+          "description": "GPS capture accuracy in meters."
+        },
+        "propertyAddress": {
+          "type": "string",
+          "description": "House/building street address."
+        },
+        "propertyLandmark": {
+          "type": "string",
+          "description": "Nearby landmark."
+        },
+        "propertyCity": {
+          "type": "string",
+          "description": "Property city."
+        },
+        "propertyPincode": {
+          "type": "string",
+          "description": "Property 6-digit postal pincode."
+        },
+        "locationUpdatedAt": {
+          "type": "number",
+          "description": "Property location update epoch ms."
+        },
+        "propertyTitle": {
+          "type": "string",
+          "description": "Optional public property / house name."
+        },
+        "propertyContactPhone": {
+          "type": "string",
+          "description": "Optional public owner contact phone."
+        },
+        "isPubliclyListed": {
+          "type": "boolean",
+          "description": "Whether owner opted in to list vacant rooms publicly."
+        },
+        "allowPublicContact": {
+          "type": "boolean",
+          "description": "Whether Call/WhatsApp contact is shown on public listing."
         }
       }
     },
@@ -390,9 +442,113 @@
         "reviewedAt": { "type": "number" }
       },
       "required": ["submissionId", "ownerUid", "renterUid", "renterId", "billMonthYear", "status", "createdAt"]
+    },
+    "PublicProperty": {
+      "title": "PublicProperty",
+      "description": "Opt-in public vacant-room discovery listing for nearby renter search. Contains zero private tenant, bill, UPI, or property code data.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "propertyTitle": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "allowPublicContact": { "type": "boolean" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "geohash": { "type": "string" },
+        "addressLine": { "type": "string" },
+        "landmark": { "type": "string" },
+        "city": { "type": "string" },
+        "cityLower": { "type": "string" },
+        "pincode": { "type": "string" },
+        "vacantRoomsCount": { "type": "integer" },
+        "totalRoomsCount": { "type": "integer" },
+        "minRent": { "type": "number" },
+        "maxRent": { "type": "number" },
+        "electricityUnitRate": { "type": "number" },
+        "vacantRoomsSummary": { "type": "string" },
+        "isPubliclyListed": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "ownerName", "vacantRoomsCount", "isPubliclyListed", "updatedAt"]
+    },
+    "RentAgreement": {
+      "title": "RentAgreement",
+      "description": "Uploaded rental agreement PDF (HD backup in Owner Google Drive + compact Base64 sync for Owner & Linked Renter).",
+      "type": "object",
+      "properties": {
+        "renterId": { "type": "integer" },
+        "ownerUid": { "type": "string" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "pageCount": { "type": "integer" },
+        "fileSizeBytes": { "type": "integer" },
+        "pdfBase64": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "driveWebViewLink": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "endDateMs": { "type": "number" },
+        "noticePeriod": { "type": "string" },
+        "notes": { "type": "string" },
+        "uploadedAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "renterAcknowledged": { "type": "boolean" },
+        "acknowledgedAt": { "type": "number" }
+      },
+      "required": ["renterId", "ownerUid", "fileName", "mimeType", "uploadedAt", "updatedAt"]
+    },
+    "TenantIssue": {
+      "title": "TenantIssue",
+      "description": "Maintenance or room complaint raised by an actively linked renter and tracked/resolved by the owner.",
+      "type": "object",
+      "properties": {
+        "issueId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "renterUid": { "type": "string" },
+        "renterId": { "type": "integer" },
+        "renterName": { "type": "string" },
+        "roomNumber": { "type": "string" },
+        "category": { "type": "string", "enum": ["WATER", "ELECTRICITY", "PLUMBING", "WIFI", "CLEANING", "REPAIRS", "OTHER"] },
+        "urgency": { "type": "string", "enum": ["NORMAL", "URGENT"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "photoBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED"] },
+        "ownerReply": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "resolvedAt": { "type": "number" }
+      },
+      "required": ["issueId", "ownerUid", "renterUid", "renterId", "category", "urgency", "title", "status", "createdAt", "updatedAt"]
+    },
+    "OwnerNotice": {
+      "title": "OwnerNotice",
+      "description": "Broadcast (ALL) or personal (1 renter) announcement published by the owner.",
+      "type": "object",
+      "properties": {
+        "noticeId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "priority": { "type": "string", "enum": ["GENERAL", "IMPORTANT", "URGENT"] },
+        "targetType": { "type": "string", "enum": ["ALL", "PERSONAL"] },
+        "targetRenterId": { "type": "integer" },
+        "targetRenterName": { "type": "string" },
+        "targetRoomNumber": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["noticeId", "ownerUid", "title", "message", "priority", "targetType", "createdAt"]
     }
   },
   "firestore": {
+    "/public_properties/{ownerUid}": {
+      "schema": { "$ref": "#/entities/PublicProperty" },
+      "description": "Opt-in public vacant room listings for signed-in renters searching nearby properties."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User account profile, role, UPI ID, and active join-request pointer."
@@ -436,6 +592,18 @@
     "/users/{userId}/meter_submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/MeterSubmission" },
       "description": "Renter electricity meter submissions awaiting owner verification."
+    },
+    "/users/{userId}/agreements/{renterId}": {
+      "schema": { "$ref": "#/entities/RentAgreement" },
+      "description": "Rent agreement PDFs and acknowledgement status scoped per tenant."
+    },
+    "/users/{userId}/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/TenantIssue" },
+      "description": "Tenant maintenance issues raised by linked renters and resolved by the owner."
+    },
+    "/users/{userId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/OwnerNotice" },
+      "description": "Owner notices sent to all active renters or targeted to a specific renter."
     }
   }
 }

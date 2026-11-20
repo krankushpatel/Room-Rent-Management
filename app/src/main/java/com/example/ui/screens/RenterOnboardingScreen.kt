@@ -49,12 +49,15 @@ import com.example.data.model.RenterEntity
 import com.example.data.model.RenterJoinApplication
 import com.example.data.model.RenterPortalState
 import com.example.ui.components.AadhaarUploadSlotCard
+import com.example.ui.components.AdaptiveContentContainer
+import com.example.ui.components.AppStatusPill
 import com.example.ui.components.CropAspectType
 import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.KycAddressFieldsCard
 import com.example.ui.components.KycOccupancySection
 import com.example.ui.components.RenterAvatarView
+import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
 import com.example.util.KycRoommateEntry
@@ -91,6 +94,7 @@ fun RenterOnboardingScreen(
     onCancelPendingRequest: (ownerUid: String, requestId: String) -> Unit,
     onViewVacatedHistory: () -> Unit,
     onConnectNewFromVacated: () -> Unit,
+    onExploreNearbyRooms: () -> Unit = {},
     onSignOutForGoogleLogin: () -> Unit
 ) {
     val isHindi = selectedLanguage == "HI"
@@ -111,8 +115,10 @@ fun RenterOnboardingScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
                 .testTag("renter_vacated_screen"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            AdaptiveContentContainer(maxWidth = 720.dp) {
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
@@ -173,7 +179,8 @@ fun RenterOnboardingScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC),
+                            color = colors.surfaceVariant,
+                            border = BorderStroke(1.dp, colors.borderLight),
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -183,12 +190,13 @@ fun RenterOnboardingScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC),
+                            color = colors.surfaceVariant,
+                            border = BorderStroke(1.dp, colors.borderLight),
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(if (isHindi) "कुल भुगतान" else "Total Paid", fontSize = 11.sp, color = colors.textMuted)
-                                Text("₹${"%.0f".format(totalPaid)}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RentPaidGreen)
+                                Text("₹${"%.0f".format(totalPaid)}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.rentPaidText)
                             }
                         }
                     }
@@ -212,7 +220,7 @@ fun RenterOnboardingScreen(
                         enabled = !isActionLoading,
                         onClick = onConnectNewFromVacated,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.brandPrimary, contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -224,7 +232,27 @@ fun RenterOnboardingScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+
+                    OutlinedButton(
+                        enabled = !isActionLoading,
+                        onClick = onExploreNearbyRooms,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("vacated_explore_nearby_rooms_btn")
+                    ) {
+                        Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isHindi) "आस-पास खाली कमरे खोजें" else "Explore Nearby Vacant Rooms",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
+            }
             }
         }
         return
@@ -239,6 +267,7 @@ fun RenterOnboardingScreen(
                 .padding(22.dp),
             contentAlignment = Alignment.Center
         ) {
+            AdaptiveContentContainer(maxWidth = 720.dp) {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
@@ -254,10 +283,10 @@ fun RenterOnboardingScreen(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(CircleShape)
-                            .background(AccentBlue.copy(alpha = 0.16f)),
+                            .background(colors.brandPrimary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.CloudSync, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Default.CloudSync, contentDescription = null, tint = colors.brandPrimary, modifier = Modifier.size(28.dp))
                     }
                     Text(
                         text = if (isHindi) "Google साइन-इन आवश्यक है" else "Google Sign-In Required",
@@ -279,7 +308,7 @@ fun RenterOnboardingScreen(
                     Button(
                         onClick = onSignOutForGoogleLogin,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.brandPrimary, contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -290,6 +319,7 @@ fun RenterOnboardingScreen(
                         )
                     }
                 }
+            }
             }
         }
         return
@@ -317,6 +347,7 @@ fun RenterOnboardingScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            AdaptiveContentContainer(maxWidth = 720.dp) {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
@@ -353,19 +384,13 @@ fun RenterOnboardingScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = kycBadgeColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, kycBadgeColor.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = kycBadgeText,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = kycBadgeColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    AppStatusPill(
+                        text = kycBadgeText,
+                        backgroundColor = kycBadgeColor.copy(alpha = 0.14f),
+                        textColor = kycBadgeColor,
+                        borderColor = kycBadgeColor.copy(alpha = 0.4f),
+                        icon = if (joinRequest.hasCompleteKyc) Icons.Default.Verified else Icons.Default.Info
+                    )
 
                     Text(
                         text = if (isHindi) {
@@ -381,8 +406,8 @@ fun RenterOnboardingScreen(
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, colors.border),
+                        color = colors.surfaceVariant,
+                        border = BorderStroke(1.dp, colors.borderLight),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -446,6 +471,7 @@ fun RenterOnboardingScreen(
                         )
                     }
                 }
+            }
             }
         }
         return
@@ -797,13 +823,20 @@ fun RenterOnboardingScreen(
             .testTag("renter_connect_property_screen")
     ) {
         // Scrollable Step Content
-        Column(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter
         ) {
+            AdaptiveContentContainer(maxWidth = 720.dp) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
             if (joinRequest != null && joinRequest.status == "REJECTED") {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -830,6 +863,76 @@ fun RenterOnboardingScreen(
                                 },
                                 fontSize = 12.sp,
                                 color = colors.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Nearby Vacant Rooms Discovery Banner (for incoming renters who don't have an owner code yet)
+            if (currentStep == 1) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.rentPaidBg.copy(alpha = if (colors.isDark) 0.45f else 0.85f),
+                    border = BorderStroke(1.dp, colors.rentPaidBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onExploreNearbyRooms)
+                        .testTag("onboarding_find_nearby_rooms_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.brandPrimary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = null,
+                                tint = colors.brandPrimary,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isHindi) "नया कमरा ढूंढ रहे हैं?" else "Looking for a Vacant Room?",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = if (isHindi) {
+                                    "आस-पास के खाली कमरे, किराया और Google Maps रास्ता देखें"
+                                } else {
+                                    "Find nearby vacant rooms, rent & Google Maps directions"
+                                },
+                                fontSize = 12.sp,
+                                color = colors.textSecondary,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        Button(
+                            onClick = onExploreNearbyRooms,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.brandPrimary,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("onboarding_find_nearby_rooms_btn")
+                        ) {
+                            Text(
+                                text = if (isHindi) "खोजें" else "Explore",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -1003,6 +1106,7 @@ fun RenterOnboardingScreen(
                                         capitalization = KeyboardCapitalization.Characters,
                                         keyboardType = KeyboardType.Ascii
                                     ),
+                                    colors = appThemeOutlinedTextFieldColors(),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -1176,6 +1280,7 @@ fun RenterOnboardingScreen(
                                 onValueChange = { fullName = it },
                                 label = { Text(if (isHindi) "आपका पूरा नाम *" else "Full Name *") },
                                 singleLine = true,
+                                colors = appThemeOutlinedTextFieldColors(),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1189,6 +1294,7 @@ fun RenterOnboardingScreen(
                                 placeholder = { Text("9876543210") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                colors = appThemeOutlinedTextFieldColors(),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1202,6 +1308,7 @@ fun RenterOnboardingScreen(
                                 placeholder = { Text("Family / Alternate 10-digit no.") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                colors = appThemeOutlinedTextFieldColors(),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1263,7 +1370,8 @@ fun RenterOnboardingScreen(
                                         )
                                     }
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                colors = appThemeOutlinedTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("renter_onboarding_aadhar_input")
@@ -1357,6 +1465,7 @@ fun RenterOnboardingScreen(
                                 onValueChange = { roomInput = it },
                                 label = { Text(if (isHindi) "मांगा गया कमरा नंबर (जैसे 101) *" else "Requested Room Number (e.g. 101) *") },
                                 singleLine = true,
+                                colors = appThemeOutlinedTextFieldColors(),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1380,6 +1489,7 @@ fun RenterOnboardingScreen(
                                     trailingIcon = {
                                         Icon(Icons.Default.CalendarToday, contentDescription = "Pick Entry / Move-in Date", tint = AccentBlue)
                                     },
+                                    colors = appThemeOutlinedTextFieldColors(),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1415,7 +1525,8 @@ fun RenterOnboardingScreen(
                                             moveInDate = todayFormatted
                                             stepError = ""
                                         },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
                                             text = if (isHindi) "आज की तारीख ($todayFormatted)" else "Use Today ($todayFormatted)",
@@ -1582,7 +1693,8 @@ fun RenterOnboardingScreen(
                                     placeholder = { Text("5000") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(10.dp),
+                                    colors = appThemeOutlinedTextFieldColors(),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("renter_total_security_input")
@@ -1595,7 +1707,8 @@ fun RenterOnboardingScreen(
                                     placeholder = { Text("3000") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(10.dp),
+                                    colors = appThemeOutlinedTextFieldColors(),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("renter_security_paid_input")
@@ -1644,13 +1757,14 @@ fun RenterOnboardingScreen(
                                     trailingIcon = {
                                         Icon(Icons.Default.CalendarToday, contentDescription = "Pick Security Paid Date", tint = AccentBlue)
                                     },
-                                    shape = RoundedCornerShape(10.dp),
+                                    colors = appThemeOutlinedTextFieldColors(),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { showDatePicker(securityPaidDate) { securityPaidDate = it } }
                                 )
                             }
@@ -1665,13 +1779,14 @@ fun RenterOnboardingScreen(
                                         trailingIcon = {
                                             Icon(Icons.Default.Event, contentDescription = "Pick Promise Date", tint = AccentBlue)
                                         },
-                                        shape = RoundedCornerShape(10.dp),
+                                        colors = appThemeOutlinedTextFieldColors(),
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .clickable {
                                                 showDatePicker(securityPromiseDate.ifBlank { todayFormatted }) {
                                                     securityPromiseDate = it
@@ -1714,7 +1829,8 @@ fun RenterOnboardingScreen(
                                 placeholder = { Text("0") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                shape = RoundedCornerShape(10.dp),
+                                colors = appThemeOutlinedTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("renter_initial_meter_input")
@@ -1772,11 +1888,17 @@ fun RenterOnboardingScreen(
                                         onClick = { meterPhotoUri = null },
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .size(34.dp)
-                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                            .padding(4.dp)
+                                            .size(48.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove Meter Photo", tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Remove Meter Photo", tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
@@ -1829,6 +1951,8 @@ fun RenterOnboardingScreen(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
         }
 
         // Sticky Bottom Step Bar
@@ -1838,6 +1962,7 @@ fun RenterOnboardingScreen(
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
+            AdaptiveContentContainer(maxWidth = 720.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1953,6 +2078,7 @@ fun RenterOnboardingScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

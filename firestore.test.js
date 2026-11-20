@@ -672,3 +672,349 @@ test("Malicious renter self-payment payloads are blocked by security rules", asy
     ownerRef.collection("renters").doc("1").update({ currentDueBalance: 50 })
   );
 });
+
+// ==================== 6. PUBLIC VACANT ROOM DISCOVERY (PHASE 2) ====================
+
+test("Public property listings enforce owner-only writes, signed-in renter reads, and strict schema validation", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const otherOwnerDb = testEnv.authenticatedContext(OTHER_OWNER_UID).firestore();
+  const renterDb = testEnv.authenticatedContext(RENTER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const validListing = {
+    ownerUid: OWNER_UID,
+    propertyTitle: "Shanti Niwas",
+    ownerName: "Ankush Kumar",
+    contactPhone: "9999988888",
+    allowPublicContact: true,
+    latitude: 25.5941,
+    longitude: 85.1376,
+    geohash: "tunp52v4u",
+    addressLine: "House 42, Boring Road",
+    landmark: "Near Boring Road Crossing",
+    city: "Patna",
+    cityLower: "patna",
+    pincode: "800001",
+    vacantRoomsCount: 2,
+    totalRoomsCount: 6,
+    minRent: 5000,
+    maxRent: 6500,
+    electricityUnitRate: 9,
+    vacantRoomsSummary: "102|1st Floor|5000|100|9.0\n201|2nd Floor|6500|100|9.0",
+    isPubliclyListed: true,
+    updatedAt: 1700003000000,
+  };
+
+  // Owner can publish their own listing and save listing preferences on profile
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).set(
+      {
+        propertyTitle: "Shanti Niwas",
+        propertyContactPhone: "9999988888",
+        isPubliclyListed: true,
+        allowPublicContact: true,
+        propertyLatitude: 25.5941,
+        propertyLongitude: 85.1376,
+        propertyGeohash: "tunp52v4u",
+        propertyCity: "Patna",
+        propertyPincode: "800001",
+        locationUpdatedAt: 1700003000000,
+      },
+      { merge: true }
+    )
+  );
+  await assertSucceeds(ownerDb.collection("public_properties").doc(OWNER_UID).set(validListing));
+
+  // Signed-in renter can read & query by geohash, pincode, and cityLower
+  await assertSucceeds(renterDb.collection("public_properties").doc(OWNER_UID).get());
+  await assertSucceeds(
+    renterDb.collection("public_properties").orderBy("geohash").startAt("tunp5").endAt("tunp5\uf8ff").get()
+  );
+  await assertSucceeds(
+    renterDb.collection("public_properties").where("pincode", "==", "800001").get()
+  );
+  await assertSucceeds(
+    renterDb.collection("public_properties").where("cityLower", "==", "patna").get()
+  );
+
+  // Unauthenticated reads/writes MUST FAIL
+  await assertFails(unauthDb.collection("public_properties").doc(OWNER_UID).get());
+  await assertFails(unauthDb.collection("public_properties").get());
+
+  // Other users cannot spoof, overwrite, or delete OWNER_UID's listing
+  await assertFails(
+    otherOwnerDb.collection("public_properties").doc(OWNER_UID).set({
+      ...validListing,
+      ownerUid: OTHER_OWNER_UID,
+    })
+  );
+  await assertFails(otherOwnerDb.collection("public_properties").doc(OWNER_UID).delete());
+  await assertFails(renterDb.collection("public_properties").doc(OWNER_UID).delete());
+
+  // Forbidden sensitive fields (propertyCode, upiId) or invalid coordinates MUST FAIL
+  await assertFails(
+    ownerDb.collection("public_properties").doc(OWNER_UID).set({
+      ...validListing,
+      propertyCode: "4829-XKMP",
+    })
+  );
+  await assertFails(
+    ownerDb.collection("public_properties").doc(OWNER_UID).set({
+      ...validListing,
+      latitude: 120.0,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("public_properties").doc(OWNER_UID).set({
+      ...validListing,
+      vacantRoomsCount: -1,
+    })
+  );
+
+  // Owner can unpublish (delete) their own listing when toggled OFF or house is full
+  await assertSucceeds(ownerDb.collection("public_properties").doc(OWNER_UID).delete());
+});
+
+// ==================== 7. RENT AGREEMENTS, TENANT ISSUES & OWNER NOTICES ====================
+
+test("Rent Agreements enforce owner CRUD, linked renter read + acknowledge-only update, and cross-tenant isolation", async () => {
+  await seedLinkedProperty();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const renterDb = testEnv.authenticatedContext(RENTER_UID).firestore();
+  const otherRenterDb = testEnv.authenticatedContext(OTHER_RENTER_UID).firestore();
+
+  // Link OTHER_RENTER_UID as renterId 2 under same owner
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("renter_links").doc(OTHER_RENTER_UID).set({
+      renterUid: OTHER_RENTER_UID,
+      ownerUid: OWNER_UID,
+      renterId: 2,
+      status: "ACTIVE",
+    });
+  });
+
+  const agreementPayload = {
+    renterId: 1,
+    ownerUid: OWNER_UID,
+    renterName: "Rohit Verma",
+    roomNumber: "101",
+    fileName: "Agreement_Room101.pdf",
+    mimeType: "application/pdf",
+    pageCount: 2,
+    fileSizeBytes: 120000,
+    pdfBase64: "JVBERi0xLjQ=",
+    driveFileId: "drive_file_abc123",
+    driveWebViewLink: "https://drive.google.com/file/d/drive_file_abc123/view",
+    startDate: "01 Nov 2026",
+    endDate: "01 Oct 2027",
+    endDateMs: 1822348800000,
+    noticePeriod: "1 Month",
+    notes: "Standard 11-month agreement",
+    uploadedAt: 1700005000000,
+    updatedAt: 1700005000000,
+    renterAcknowledged: false,
+    acknowledgedAt: 0,
+  };
+
+  // Owner uploads agreement for renter 1
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").set(agreementPayload)
+  );
+
+  // Renter 1 can read own agreement and digitally acknowledge it
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").get()
+  );
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").update({
+      renterAcknowledged: true,
+      acknowledgedAt: 1700006000000,
+    })
+  );
+
+  // Renter 1 CANNOT tamper with pdfBase64/endDate/notes or delete agreement
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").update({
+      endDate: "01 Jan 2099",
+    })
+  );
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").delete()
+  );
+
+  // Renter 2 (same owner, different renterId) CANNOT read or list Renter 1's agreement
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").get()
+  );
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("agreements").get()
+  );
+
+  // Owner can delete agreement
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("agreements").doc("1").delete()
+  );
+});
+
+test("Tenant Issues allow linked renter raise/read/cancel-open and owner status/reply updates while blocking cross-tenant access", async () => {
+  await seedLinkedProperty();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const renterDb = testEnv.authenticatedContext(RENTER_UID).firestore();
+  const otherRenterDb = testEnv.authenticatedContext(OTHER_RENTER_UID).firestore();
+
+  const issuePayload = {
+    issueId: "iss_1_1700010000000",
+    ownerUid: OWNER_UID,
+    renterUid: RENTER_UID,
+    renterId: 1,
+    renterName: "Rohit Verma",
+    roomNumber: "101",
+    category: "PLUMBING",
+    urgency: "URGENT",
+    title: "Bathroom tap leaking",
+    description: "Water leaking continuously since morning.",
+    photoBase64: "",
+    status: "OPEN",
+    ownerReply: "",
+    createdAt: 1700010000000,
+    updatedAt: 1700010000000,
+    resolvedAt: null,
+  };
+
+  // Renter cannot forge RESOLVED status on create
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("issues").doc("iss_fake").set({
+      ...issuePayload,
+      issueId: "iss_fake",
+      status: "RESOLVED",
+    })
+  );
+
+  // Renter raises valid OPEN issue
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).set(issuePayload)
+  );
+
+  // Renter queries own issues; other renter cannot read it
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("issues").where("renterUid", "==", RENTER_UID).get()
+  );
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).get()
+  );
+
+  // Owner updates status to IN_PROGRESS and adds reply
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).update({
+      status: "IN_PROGRESS",
+      ownerReply: "Plumber coming at 5 PM today",
+      updatedAt: 1700012000000,
+      resolvedAt: null,
+    })
+  );
+
+  // Once IN_PROGRESS, renter cannot delete the issue
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).delete()
+  );
+
+  // Owner marks RESOLVED
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).update({
+      status: "RESOLVED",
+      ownerReply: "Tap replaced!",
+      updatedAt: 1700015000000,
+      resolvedAt: 1700015000000,
+    })
+  );
+
+  // Owner can delete resolved issue
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("issues").doc(issuePayload.issueId).delete()
+  );
+});
+
+test("Owner Notice Board enforces broadcast (ALL) + strictly isolated PERSONAL notices", async () => {
+  await seedLinkedProperty();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const renterDb = testEnv.authenticatedContext(RENTER_UID).firestore();
+  const otherRenterDb = testEnv.authenticatedContext(OTHER_RENTER_UID).firestore();
+
+  // Link OTHER_RENTER_UID as renterId 2 under same owner
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("renter_links").doc(OTHER_RENTER_UID).set({
+      renterUid: OTHER_RENTER_UID,
+      ownerUid: OWNER_UID,
+      renterId: 2,
+      status: "ACTIVE",
+    });
+  });
+
+  const allNotice = {
+    noticeId: "ntc_all_1",
+    ownerUid: OWNER_UID,
+    ownerName: "Ankush Kumar",
+    title: "Water tank cleaning",
+    message: "Water supply paused 10 AM - 12 PM tomorrow.",
+    priority: "IMPORTANT",
+    targetType: "ALL",
+    targetRenterId: null,
+    targetRenterName: "",
+    targetRoomNumber: "",
+    createdAt: 1700020000000,
+  };
+
+  const personalNoticeForRenter1 = {
+    noticeId: "ntc_p1_2",
+    ownerUid: OWNER_UID,
+    ownerName: "Ankush Kumar",
+    title: "Room 101 Parking Reminder",
+    message: "Please park bike near gate B.",
+    priority: "GENERAL",
+    targetType: "PERSONAL",
+    targetRenterId: 1,
+    targetRenterName: "Rohit Verma",
+    targetRoomNumber: "101",
+    createdAt: 1700021000000,
+  };
+
+  // Owner publishes both notices
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("notices").doc("ntc_all_1").set(allNotice)
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("notices").doc("ntc_p1_2").set(personalNoticeForRenter1)
+  );
+
+  // Renter CANNOT publish or delete notices
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("notices").doc("ntc_fake").set({
+      ...allNotice,
+      noticeId: "ntc_fake",
+    })
+  );
+  await assertFails(
+    renterDb.collection("users").doc(OWNER_UID).collection("notices").doc("ntc_all_1").delete()
+  );
+
+  // Renter 1 can read ALL query and own PERSONAL query
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("notices").where("targetType", "==", "ALL").get()
+  );
+  await assertSucceeds(
+    renterDb.collection("users").doc(OWNER_UID).collection("notices").where("targetRenterId", "==", 1).get()
+  );
+
+  // Renter 2 can read ALL query, but CANNOT read Renter 1's PERSONAL notice!
+  await assertSucceeds(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("notices").where("targetType", "==", "ALL").get()
+  );
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("notices").doc("ntc_p1_2").get()
+  );
+  await assertFails(
+    otherRenterDb.collection("users").doc(OWNER_UID).collection("notices").where("targetRenterId", "==", 1).get()
+  );
+});
+
+

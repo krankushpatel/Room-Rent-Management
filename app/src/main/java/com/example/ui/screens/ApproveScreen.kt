@@ -59,7 +59,10 @@ import com.example.ui.components.FullscreenImageViewerDialog
 import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.KycAddressFieldsCard
 import com.example.ui.components.KycOccupancySection
+import com.example.ui.components.AppEmptyState
+import com.example.ui.components.AppStatusPill
 import com.example.ui.components.RenterAvatarView
+import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
 import com.example.util.KycRoommateEntry
@@ -139,19 +142,12 @@ fun ApproveScreen(
                     }
 
                     if (totalPending > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFDC2626).copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = if (isHindi) "$totalPending लंबित" else "$totalPending Pending",
-                                color = Color(0xFFDC2626),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                        AppStatusPill(
+                            text = if (isHindi) "$totalPending लंबित" else "$totalPending Pending",
+                            backgroundColor = colors.rentDueBg,
+                            textColor = colors.rentDueText,
+                            borderColor = colors.rentDueBorder
+                        )
                     }
                 }
 
@@ -404,48 +400,17 @@ private fun ApproveEmptyState(
     title: String,
     subtitle: String
 ) {
-    val colors = AppTheme.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
-                modifier = Modifier.size(80.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = AccentBlue,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = title,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = subtitle,
-                fontSize = 13.sp,
-                color = colors.textMuted,
-                textAlign = TextAlign.Center,
-                lineHeight = 19.sp
-            )
-        }
+        AppEmptyState(
+            icon = icon,
+            title = title,
+            subtitle = subtitle
+        )
     }
 }
 
@@ -533,45 +498,33 @@ private fun JoinRequestCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (request.requestedRoom.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFDBEAFE),
-                            border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = if (isHindi) "कमरा ${request.requestedRoom}" else "Room ${request.requestedRoom}",
-                                color = AccentBlue,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    val kycColor = if (request.hasCompleteKyc) Color(0xFF16A34A) else Color(0xFFD97706)
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = kycColor.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = if (request.hasCompleteKyc) {
-                                if (isHindi) "KYC पूर्ण ✓" else "KYC Complete ✓"
-                            } else {
-                                if (isHindi) "आंशिक KYC" else "Partial KYC"
-                            },
-                            color = kycColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        AppStatusPill(
+                            text = if (isHindi) "कमरा ${request.requestedRoom}" else "Room ${request.requestedRoom}",
+                            backgroundColor = colors.advancePurpleBg,
+                            textColor = colors.accentBlue,
+                            borderColor = colors.advancePurpleBorder
                         )
                     }
+
+                    AppStatusPill(
+                        text = if (request.hasCompleteKyc) {
+                            if (isHindi) "KYC पूर्ण" else "KYC Complete"
+                        } else {
+                            if (isHindi) "आंशिक KYC" else "Partial KYC"
+                        },
+                        backgroundColor = if (request.hasCompleteKyc) colors.rentPaidBg else colors.powerAmberBg,
+                        textColor = if (request.hasCompleteKyc) colors.rentPaidText else colors.powerAmberText,
+                        borderColor = if (request.hasCompleteKyc) colors.rentPaidBorder else colors.powerAmberBorder,
+                        icon = if (request.hasCompleteKyc) Icons.Default.CheckCircle else Icons.Default.Info
+                    )
                 }
             }
 
             // Contact, Application Profile & Tenancy Metadata
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC),
+                color = colors.surfaceVariant,
+                border = BorderStroke(1.dp, colors.borderLight),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -695,8 +648,8 @@ private fun JoinRequestCard(
                 OutlinedButton(
                     onClick = onRejectClick,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.5f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                    border = BorderStroke(1.dp, colors.rentDueBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.rentDueText),
                     modifier = Modifier
                         .weight(0.9f)
                         .heightIn(min = 48.dp)
@@ -715,7 +668,7 @@ private fun JoinRequestCard(
                     onClick = onApproveClick,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF16A34A),
+                        containerColor = colors.brandPrimary,
                         contentColor = Color.White
                     ),
                     modifier = Modifier
@@ -782,40 +735,28 @@ private fun MeterSubmissionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFFEF9C3)
-                        ) {
-                            Text(
-                                text = "Room ${submission.roomNumber}",
-                                color = Color(0xFF92400E),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        AppStatusPill(
+                            text = "Room ${submission.roomNumber}",
+                            backgroundColor = colors.powerAmberBg,
+                            textColor = colors.powerAmberText,
+                            borderColor = colors.powerAmberBorder
+                        )
                         Text(
                             text = submission.billMonthYear,
-                            color = AccentBlue,
-                            fontSize = 12.sp,
+                            color = colors.accentBlue,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = AccentBlue.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = if (isUtilityOnly) {
-                                    if (isHindi) "सिर्फ बिजली" else "Utility Only"
-                                } else {
-                                    if (isHindi) "किराया + बिजली" else "Rent + Utility"
-                                },
-                                color = AccentBlue,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        AppStatusPill(
+                            text = if (isUtilityOnly) {
+                                if (isHindi) "सिर्फ बिजली" else "Utility Only"
+                            } else {
+                                if (isHindi) "किराया + बिजली" else "Rent + Utility"
+                            },
+                            backgroundColor = colors.advancePurpleBg,
+                            textColor = colors.accentBlue,
+                            borderColor = colors.advancePurpleBorder
+                        )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -875,8 +816,8 @@ private fun MeterSubmissionCard(
             // Reading Strip: Prev -> Curr | Consumed Units
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, colors.border),
+                color = colors.surfaceVariant,
+                border = BorderStroke(1.dp, colors.borderLight),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1382,12 +1323,13 @@ private fun ApproveJoinRequestDialog(
                 .fillMaxHeight(0.92f)
                 .testTag("approve_join_dialog"),
             shape = RoundedCornerShape(22.dp),
-            color = colors.surfaceCard
+            color = colors.dialogBg,
+            border = BorderStroke(1.dp, colors.border)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header Bar
                 Surface(
-                    color = AccentBlue,
+                    color = colors.brandPrimary,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1414,7 +1356,7 @@ private fun ApproveJoinRequestDialog(
                         }
                         IconButton(
                             onClick = { if (!isSubmitting) onDismiss() },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                         }
@@ -1829,13 +1771,14 @@ private fun ApproveJoinRequestDialog(
                                     Text(
                                         text = if (isHindi) "खाली रूम ${selectedVacantRoom!!.roomNumber} से लिंक है"
                                         else "Linked to Vacant Room ${selectedVacantRoom!!.roomNumber}",
-                                        color = Color(0xFF16A34A),
+                                        color = colors.rentPaidText,
                                         fontSize = 11.sp
                                     )
                                 }
                             } else null,
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
+                            colors = appThemeOutlinedTextFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("approve_room_number_input")
@@ -1849,6 +1792,7 @@ private fun ApproveJoinRequestDialog(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
+                                colors = appThemeOutlinedTextFieldColors(),
                                 modifier = Modifier.weight(1.2f)
                             )
                             OutlinedTextField(
@@ -1858,6 +1802,7 @@ private fun ApproveJoinRequestDialog(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
+                                colors = appThemeOutlinedTextFieldColors(),
                                 modifier = Modifier.weight(0.9f)
                             )
                             OutlinedTextField(
@@ -1867,6 +1812,7 @@ private fun ApproveJoinRequestDialog(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
+                                colors = appThemeOutlinedTextFieldColors(),
                                 modifier = Modifier.weight(0.9f)
                             )
                         }
@@ -2120,24 +2066,24 @@ private fun ApproveJoinRequestDialog(
                                     OutlinedButton(
                                         onClick = { requestCamera("PROFILE") },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.heightIn(min = 40.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (isHindi) "कैमरा" else "Camera", fontSize = 11.5.sp)
+                                        Text(if (isHindi) "कैमरा" else "Camera", fontSize = 12.sp)
                                     }
                                     OutlinedButton(
                                         onClick = {
                                             profileGalleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.heightIn(min = 40.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (isHindi) "गैलरी" else "Gallery", fontSize = 11.5.sp)
+                                        Text(if (isHindi) "गैलरी" else "Gallery", fontSize = 12.sp)
                                     }
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2416,8 +2362,8 @@ private fun VacantRoomPickerDialog(
     val colors = AppTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surfaceCard,
-        shape = RoundedCornerShape(20.dp),
+        containerColor = colors.dialogBg,
+        shape = RoundedCornerShape(22.dp),
         title = {
             Column {
                 Text(
@@ -2589,8 +2535,8 @@ private fun ApproveMeterBillDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surfaceCard,
-        shape = RoundedCornerShape(20.dp),
+        containerColor = colors.dialogBg,
+        shape = RoundedCornerShape(22.dp),
         title = {
             Column {
                 Text(
@@ -2758,9 +2704,11 @@ private fun ApproveMeterBillDialog(
                         onConfirmBill(selectedBillType)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("confirm_generate_meter_bill_btn")
+                colors = ButtonDefaults.buttonColors(containerColor = colors.brandPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_generate_meter_bill_btn")
             ) {
                 Text(
                     text = if (confirmBusy) {
@@ -2779,7 +2727,8 @@ private fun ApproveMeterBillDialog(
                 onClick = {
                     isSubmitting = false
                     onDismiss()
-                }
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(if (isHindi) "रद्द करें" else "Cancel", color = colors.textMuted)
             }
@@ -2801,8 +2750,8 @@ private fun RejectReasonDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surfaceCard,
-        shape = RoundedCornerShape(20.dp),
+        containerColor = colors.dialogBg,
+        shape = RoundedCornerShape(22.dp),
         title = {
             Column {
                 Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.textPrimary)
@@ -2820,25 +2769,32 @@ private fun RejectReasonDialog(
                     val selected = reason == preset
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (selected) Color(0xFFDC2626).copy(alpha = 0.12f) else colors.surfaceVariant,
-                        border = BorderStroke(1.dp, if (selected) Color(0xFFDC2626) else colors.border),
+                        color = if (selected) colors.rentDueBg else colors.surfaceVariant,
+                        border = BorderStroke(1.dp, if (selected) colors.rentDueText else colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable { reason = preset }
                     ) {
-                        Text(
-                            text = preset,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) Color(0xFFDC2626) else colors.textPrimary,
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
+                        ) {
+                            Text(
+                                text = preset,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colors.rentDueText else colors.textPrimary
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(if (isHindi) "अस्वीकार करने का कारण" else "Rejection Reason") },
+                    colors = appThemeOutlinedTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 3
                 )
@@ -2848,14 +2804,18 @@ private fun RejectReasonDialog(
             Button(
                 enabled = reason.isNotBlank(),
                 onClick = { onConfirmReject(reason.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                shape = RoundedCornerShape(10.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = colors.rentDueText),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(if (isHindi) "अस्वीकार करें" else "Reject", color = Color.White, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(if (isHindi) "रद्द करें" else "Cancel", color = colors.textMuted)
             }
         }

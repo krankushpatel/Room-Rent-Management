@@ -171,6 +171,9 @@ data class RenterPortalState(
     val bills: List<BillEntity> = emptyList(),
     val payments: List<PaymentLogEntity> = emptyList(),
     val myMeterSubmissions: List<MeterSubmissionItem> = emptyList(),
+    val rentAgreement: RentAgreementDoc? = null,
+    val myIssues: List<TenantIssueItem> = emptyList(),
+    val notices: List<OwnerNoticeItem> = emptyList(),
     val errorMessage: String? = null
 )
 

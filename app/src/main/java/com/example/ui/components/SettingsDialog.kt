@@ -63,7 +63,7 @@ fun SettingsDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = colors.surfaceCard,
+            color = colors.dialogBg,
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
             tonalElevation = 8.dp,
             modifier = Modifier
@@ -84,33 +84,33 @@ fun SettingsDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.accentTeal.copy(alpha = 0.15f)),
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.brandPrimary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = null,
-                                tint = colors.accentTeal,
+                                tint = colors.brandPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                         Text(
                             text = if (selectedLanguage == "HI") "ऐप सेटिंग्स" else "App Settings",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
                         )
                     }
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -120,7 +120,7 @@ fun SettingsDialog(
                     }
                 }
 
-                HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(color = colors.borderLight, modifier = Modifier.padding(vertical = 12.dp))
 
                 // Section 1: Multi-Language Selector
                 Row(
@@ -130,12 +130,12 @@ fun SettingsDialog(
                     Icon(
                         imageVector = Icons.Default.Language,
                         contentDescription = null,
-                        tint = Color(0xFF8AAAF4),
+                        tint = colors.accentBlue,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = if (selectedLanguage == "HI") "भाषा (Language)" else "App Language",
-                        fontSize = 14.sp,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary
                     )
@@ -153,20 +153,16 @@ fun SettingsDialog(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onLanguageSelect("EN") }
                             .border(
                                 width = if (isEn) 2.dp else 1.dp,
-                                color = if (isEn) RentPaidGreen else colors.border,
+                                color = if (isEn) colors.brandPrimary else colors.border,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .testTag("settings_lang_en"),
-                        color = if (isEn) {
-                            if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFECFDF5)
-                        } else {
-                            if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC)
-                        }
+                        color = if (isEn) colors.rentPaidBg else colors.surfaceVariant
                     ) {
                         Row(
                             modifier = Modifier
@@ -179,7 +175,7 @@ fun SettingsDialog(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = RentPaidGreen,
+                                    tint = colors.rentPaidText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -187,8 +183,8 @@ fun SettingsDialog(
                             Text(
                                 text = "English",
                                 fontWeight = if (isEn) FontWeight.Bold else FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = if (isEn) (if (colors.isDark) Color(0xFF34D399) else RentPaidGreen) else colors.textPrimary
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isEn) colors.rentPaidText else colors.textPrimary
                             )
                         }
                     }
@@ -198,20 +194,16 @@ fun SettingsDialog(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onLanguageSelect("HI") }
                             .border(
                                 width = if (isHi) 2.dp else 1.dp,
-                                color = if (isHi) RentPaidGreen else colors.border,
+                                color = if (isHi) colors.brandPrimary else colors.border,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .testTag("settings_lang_hi"),
-                        color = if (isHi) {
-                            if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFECFDF5)
-                        } else {
-                            if (colors.isDark) colors.surfaceVariant else Color(0xFFF8FAFC)
-                        }
+                        color = if (isHi) colors.rentPaidBg else colors.surfaceVariant
                     ) {
                         Row(
                             modifier = Modifier
@@ -224,7 +216,7 @@ fun SettingsDialog(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = RentPaidGreen,
+                                    tint = colors.rentPaidText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -232,8 +224,8 @@ fun SettingsDialog(
                             Text(
                                 text = "हिंदी (Hindi)",
                                 fontWeight = if (isHi) FontWeight.Bold else FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = if (isHi) (if (colors.isDark) Color(0xFF34D399) else RentPaidGreen) else colors.textPrimary
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isHi) colors.rentPaidText else colors.textPrimary
                             )
                         }
                     }
@@ -244,10 +236,10 @@ fun SettingsDialog(
                 // Section: Google Drive Storage & Backup Card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF0FDF4),
+                    color = colors.surfaceVariant,
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (isGoogleDriveEnabled) Color(0xFF22C55E).copy(alpha = 0.5f) else colors.border
+                        if (isGoogleDriveEnabled) colors.brandPrimary.copy(alpha = 0.5f) else colors.border
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -341,11 +333,11 @@ fun SettingsDialog(
                                 onClick = onBackupToDrive,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(38.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_backup_to_drive_button"),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF059669),
+                                    containerColor = colors.brandPrimary,
                                     contentColor = Color.White
                                 )
                             ) {
@@ -357,7 +349,7 @@ fun SettingsDialog(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (selectedLanguage == "HI") "ड्राइव पर तुरंत बैकअप लें (Backup Now)" else "Backup Data to Drive Now",
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -370,13 +362,13 @@ fun SettingsDialog(
                 // Section: Phone System Notifications
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF8FAFC),
+                    color = colors.surfaceVariant,
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
                         if (notificationsEnabled && hasSystemNotificationPermission) {
-                            Color(0xFF3B82F6).copy(alpha = 0.45f)
+                            colors.accentBlue.copy(alpha = 0.45f)
                         } else {
-                            Color(0xFFF59E0B).copy(alpha = 0.6f)
+                            colors.powerAmberText.copy(alpha = 0.6f)
                         }
                     ),
                     modifier = Modifier
@@ -503,9 +495,9 @@ fun SettingsDialog(
                                 onClick = onSendTestNotification,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(38.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_test_notification_button"),
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.NotificationsActive,
@@ -515,7 +507,7 @@ fun SettingsDialog(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (selectedLanguage == "HI") "टेस्ट नोटिफिकेशन भेजें" else "Send Test Notification",
-                                    fontSize = 12.sp,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -529,39 +521,40 @@ fun SettingsDialog(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             onExportData()
                         }
                         .border(
                             1.dp,
-                            if (colors.isDark) Color(0xFF334155) else Color(0xFF8AAAF4),
-                            RoundedCornerShape(12.dp)
+                            colors.accentBlue.copy(alpha = 0.45f),
+                            RoundedCornerShape(14.dp)
                         )
                         .testTag("settings_export_data_button"),
-                    color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE)
+                    color = colors.advancePurpleBg
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = null,
-                            tint = Color(0xFF38BDF8)
+                            tint = colors.accentBlue
                         )
                         Column {
                             Text(
                                 text = if (selectedLanguage == "HI") "डेटा एक्सपोर्ट करें (Export Data)" else "Export Data",
-                                fontSize = 13.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (colors.isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF)
+                                color = colors.textPrimary
                             )
                             Text(
                                 text = if (selectedLanguage == "HI") "बैकअप / एक्सपोर्ट रूम और किराएदार डेटा" else "Export room & tenant data backup",
-                                fontSize = 11.sp,
-                                color = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF3B82F6)
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
                             )
                         }
                     }
@@ -574,37 +567,37 @@ fun SettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { showClearConfirmDialog = true }
                         .border(
                             1.dp,
-                            Color(0xFFEF4444).copy(alpha = 0.45f),
-                            RoundedCornerShape(12.dp)
+                            colors.rentDueBorder,
+                            RoundedCornerShape(14.dp)
                         )
                         .testTag("settings_clear_all_data_button"),
-                    color = if (colors.isDark) Color(0xFF7F1D1D).copy(alpha = 0.22f) else Color(0xFFFEF2F2)
+                    color = colors.rentDueBg
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteForever,
                             contentDescription = null,
-                            tint = Color(0xFFEF4444)
+                            tint = colors.rentDueText
                         )
                         Column {
                             Text(
                                 text = if (selectedLanguage == "HI") "स्थानीय ऐप डेटा साफ़ करें" else "Clear Local App Data",
-                                fontSize = 13.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFDC2626)
+                                color = colors.rentDueText
                             )
                             Text(
                                 text = if (selectedLanguage == "HI") "फ़ोन से सभी स्थानीय कमरे, किरायेदार, बिल व पेमेंट हटाएं" else "Remove all local rooms, renters, bills & logs",
-                                fontSize = 11.sp,
-                                color = if (colors.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.rentDueText.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -617,18 +610,18 @@ fun SettingsDialog(
                     onClick = onDismiss,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("close_settings_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (colors.isDark) Color(0xFF38BDF8) else Color(0xFF0F172A)
+                        containerColor = colors.brandPrimary,
+                        contentColor = Color.White
                     )
                 ) {
                     Text(
                         text = if (selectedLanguage == "HI") "संपन्न (Done)" else "Done",
                         fontWeight = FontWeight.Bold,
-                        color = if (colors.isDark) Color(0xFF0F172A) else Color.White,
-                        fontSize = 15.sp
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }

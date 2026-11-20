@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,9 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExitToApp
@@ -23,7 +29,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
@@ -35,10 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.PropertyLocationData
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.RentPaidGreen
 import com.example.ui.theme.Slate800
@@ -62,6 +73,7 @@ fun getAvatarEmoji(photoUrl: String?): String {
 fun LandlordDrawerSheet(
     landlordName: String,
     landlordPhotoUrl: String,
+    landlordUpiId: String = "",
     userEmail: String,
     isGuest: Boolean = false,
     isSyncing: Boolean = false,
@@ -78,12 +90,17 @@ fun LandlordDrawerSheet(
     onOpenPastTenants: () -> Unit = {},
     ownerPropertyCode: String = "",
     onOpenPropertyCode: () -> Unit = {},
+    propertyLocation: PropertyLocationData = PropertyLocationData(),
+    onOpenPropertyLocation: () -> Unit = {},
+    openIssueCount: Int = 0,
+    onOpenComms: (Int) -> Unit = {},
     onDeleteAccount: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onRestoreNow: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val colors = AppTheme.colors
+    val context = LocalContext.current
 
     ModalDrawerSheet(
         drawerContainerColor = colors.surfaceCard,
@@ -169,7 +186,61 @@ fun LandlordDrawerSheet(
                                     Text(
                                         text = userEmail,
                                         fontSize = 11.sp,
-                                        color = Color(0xFFCBD5E1)
+                                        color = Color(0xFFCBD5E1),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Persistent UPI ID Quick Pill in Drawer Header
+                        if (landlordUpiId.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Owner UPI ID", landlordUpiId))
+                                    Toast.makeText(
+                                        context,
+                                        if (selectedLanguage == "HI") "UPI ID कॉपी हो गई!" else "UPI ID copied!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RentPaidGreen.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("drawer_saved_upi_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.QrCode2,
+                                        contentDescription = null,
+                                        tint = RentPaidGreen,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = landlordUpiId,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = if (selectedLanguage == "HI") "UPI कॉपी करें" else "Copy UPI",
+                                        tint = Color(0xFFCBD5E1),
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -198,15 +269,22 @@ fun LandlordDrawerSheet(
                         label = {
                             Column {
                                 Text(
-                                    text = if (selectedLanguage == "HI") "प्रोफाइल (Profile)" else "Profile",
+                                    text = if (selectedLanguage == "HI") "प्रोफाइल व UPI ID" else "Profile & UPI ID",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = if (selectedLanguage == "HI") "नाम, फोटो व UPI ID बदलें" else "Edit Name, Avatar & UPI ID",
+                                    text = if (landlordUpiId.isNotBlank()) {
+                                        if (selectedLanguage == "HI") "UPI: $landlordUpiId • बदलें" else "UPI: $landlordUpiId • Edit"
+                                    } else {
+                                        if (selectedLanguage == "HI") "नाम, फोटो व UPI ID जोड़ें" else "Add Name, Avatar & UPI ID"
+                                    },
                                     fontSize = 11.sp,
-                                    color = colors.textMuted
+                                    fontWeight = if (landlordUpiId.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (landlordUpiId.isNotBlank()) RentPaidGreen else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },
@@ -220,6 +298,69 @@ fun LandlordDrawerSheet(
                             .fillMaxWidth()
                             .testTag("drawer_option_profile")
                     )
+
+                    // Option 1B: Tenant Issues & Notice Board
+                    if (!isGuest) {
+                        NavigationDrawerItem(
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (openIssueCount > 0) {
+                                            Badge(
+                                                containerColor = Color(0xFFDC2626),
+                                                contentColor = Color.White
+                                            ) {
+                                                Text(
+                                                    text = if (openIssueCount > 99) "99+" else "$openIssueCount",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = "Issues & Notices",
+                                        tint = Color(0xFFF59E0B)
+                                    )
+                                }
+                            },
+                            label = {
+                                Column {
+                                    Text(
+                                        text = if (selectedLanguage == "HI") "शिकायतें व नोटिस बोर्ड" else "Issues & Notice Board",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (openIssueCount > 0) {
+                                            if (selectedLanguage == "HI") "$openIssueCount खुली शिकायतें • नोटिस भेजें" else "$openIssueCount open issues • Send notices"
+                                        } else {
+                                            if (selectedLanguage == "HI") "किरायेदारों को नोटिस व शिकायत जवाब" else "Tenant complaints & announcements"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (openIssueCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (openIssueCount > 0) Color(0xFFD97706) else colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = { onOpenComms(0) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedContainerColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_option_comms")
+                        )
+                    }
 
                     // Option 2: 8-Digit Property Code (Green Key icon)
                     NavigationDrawerItem(
@@ -263,13 +404,54 @@ fun LandlordDrawerSheet(
                             .testTag("drawer_option_property_code")
                     )
 
+                    // Option 2B: Property Location & Address (GPS + Manual Address)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = "Property Location",
+                                tint = if (propertyLocation.isConfigured) colors.brandPrimary else colors.accentBlue
+                            )
+                        },
+                        label = {
+                            val isHindi = selectedLanguage == "HI"
+                            Column {
+                                Text(
+                                    text = if (isHindi) "प्रॉपर्टी लोकेशन व पता" else "Property Location & Address",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = propertyLocation.drawerSubtitle(isHindi),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (propertyLocation.isConfigured) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (propertyLocation.isConfigured) colors.rentPaidText else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenPropertyLocation,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_property_location")
+                    )
+
                     if (!isGuest) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF8FAFC),
+                            color = colors.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isSyncing) Color(0xFF3B82F6).copy(alpha = 0.6f) else colors.border
+                                if (isSyncing) colors.accentBlue.copy(alpha = 0.6f) else colors.border
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -385,10 +567,10 @@ fun LandlordDrawerSheet(
                     // Option: Google Drive Backup & Photo Storage (Drive)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9),
+                        color = colors.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (isGoogleDriveEnabled) Color(0xFF3B82F6).copy(alpha = 0.5f) else colors.border
+                            if (isGoogleDriveEnabled) colors.accentBlue.copy(alpha = 0.5f) else colors.border
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -626,7 +808,7 @@ fun LandlordDrawerSheet(
                     Spacer(modifier = Modifier.height(2.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (colors.isDark) colors.surfaceVariant else Color(0xFFF1F5F9),
+                        color = colors.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                         modifier = Modifier
                             .fillMaxWidth()

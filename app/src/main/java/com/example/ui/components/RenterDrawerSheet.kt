@@ -43,6 +43,13 @@ fun RenterDrawerSheet(
     onLanguageSelect: (String) -> Unit,
     onThemeModeSelect: (String) -> Unit,
     onOpenProfile: () -> Unit,
+    unreadNoticeCount: Int = 0,
+    openIssueCount: Int = 0,
+    hasAgreement: Boolean = false,
+    onOpenAgreement: () -> Unit = {},
+    onOpenNotices: () -> Unit = {},
+    onOpenIssues: () -> Unit = {},
+    onOpenNearbyRooms: () -> Unit = {},
     onUnlinkProperty: () -> Unit,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
@@ -236,6 +243,175 @@ fun RenterDrawerSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("drawer_renter_profile_btn")
+                    )
+
+                    // 1a. Linked Tenant Quick Items: Agreement, Notices, Raise Issue
+                    if (isLinked) {
+                        NavigationDrawerItem(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.Description,
+                                    contentDescription = if (isHindi) "मेरा रेंट एग्रीमेंट" else "My Rent Agreement",
+                                    tint = if (hasAgreement) RentPaidGreen else AccentBlue
+                                )
+                            },
+                            label = {
+                                Column {
+                                    Text(
+                                        text = if (isHindi) "मेरा रेंट एग्रीमेंट" else "My Rent Agreement",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (hasAgreement) {
+                                            if (isHindi) "PDF देखें, डाउनलोड या स्वीकृत करें" else "View, download & acknowledge PDF"
+                                        } else {
+                                            if (isHindi) "अभी मालिक द्वारा अपलोड नहीं किया गया" else "Waiting for owner upload"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (hasAgreement) RentPaidGreen else colors.textMuted
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = onOpenAgreement,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_renter_agreement_btn")
+                        )
+
+                        NavigationDrawerItem(
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadNoticeCount > 0) {
+                                            Badge(containerColor = Color(0xFFDC2626), contentColor = Color.White) {
+                                                Text(
+                                                    text = if (unreadNoticeCount > 99) "99+" else "$unreadNoticeCount",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = if (isHindi) "मालिक के नोटिस" else "Owner Notices",
+                                        tint = Color(0xFFF59E0B)
+                                    )
+                                }
+                            },
+                            label = {
+                                Column {
+                                    Text(
+                                        text = if (isHindi) "मालिक के नोटिस" else "Owner Notices",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (unreadNoticeCount > 0) {
+                                            if (isHindi) "$unreadNoticeCount नए नोटिस पढ़ें" else "$unreadNoticeCount unread notice(s)"
+                                        } else {
+                                            if (isHindi) "मालिक के सभी संदेश व अपडेट" else "All announcements & updates"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (unreadNoticeCount > 0) Color(0xFFD97706) else colors.textMuted,
+                                        fontWeight = if (unreadNoticeCount > 0) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = onOpenNotices,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_renter_notices_btn")
+                        )
+
+                        NavigationDrawerItem(
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (openIssueCount > 0) {
+                                            Badge(containerColor = Color(0xFFF59E0B), contentColor = Color.White) {
+                                                Text("$openIssueCount", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ReportProblem,
+                                        contentDescription = if (isHindi) "शिकायत दर्ज करें" else "Raise Issue",
+                                        tint = AccentBlue
+                                    )
+                                }
+                            },
+                            label = {
+                                Column {
+                                    Text(
+                                        text = if (isHindi) "शिकायत दर्ज करें / स्टेटस" else "Raise Issue / Maintenance",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = if (openIssueCount > 0) {
+                                            if (isHindi) "$openIssueCount सक्रिय शिकायतें ट्रैक करें" else "Track $openIssueCount active issue(s)"
+                                        } else {
+                                            if (isHindi) "पानी, बिजली, रिपेयर शिकायत भेजें" else "Report room / maintenance issue"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = onOpenIssues,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("drawer_renter_issues_btn")
+                        )
+                    }
+
+                    // 1b. Find Nearby Vacant Rooms (Phase 2 Discovery)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = if (isHindi) "आस-पास खाली कमरे खोजें" else "Find Nearby Rooms",
+                                tint = RentPaidGreen
+                            )
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (isHindi) "आस-पास खाली कमरे खोजें" else "Find Nearby Vacant Rooms",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = if (isHindi) "GPS या शहर से खाली कमरा व रास्ता देखें" else "Search vacant rooms by GPS or city",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenNearbyRooms,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_renter_nearby_rooms_btn")
                     )
 
                     // 2. Language Quick Toggle

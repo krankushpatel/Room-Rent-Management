@@ -35,6 +35,8 @@ import com.example.data.model.BillEntity
 import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
+import com.example.ui.components.AppEmptyState
+import com.example.ui.components.AppStatusPill
 import com.example.ui.components.RenterPaymentReceiptDetailDialog
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
@@ -439,19 +441,24 @@ private fun RenterBillItemCard(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = bill.status,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                AppStatusPill(
+                    text = bill.status,
+                    backgroundColor = when (bill.status) {
+                        "PAID" -> colors.rentPaidBg
+                        "PARTIAL" -> colors.powerAmberBg
+                        else -> colors.rentDueBg
+                    },
+                    textColor = when (bill.status) {
+                        "PAID" -> colors.rentPaidText
+                        "PARTIAL" -> colors.powerAmberText
+                        else -> colors.rentDueText
+                    },
+                    borderColor = when (bill.status) {
+                        "PAID" -> colors.rentPaidBorder
+                        "PARTIAL" -> colors.powerAmberBorder
+                        else -> colors.rentDueBorder
+                    }
+                )
             }
 
             HorizontalDivider(color = colors.border)
@@ -517,7 +524,8 @@ private fun RenterBillItemCard(
 
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+                color = colors.surfaceVariant,
+                border = BorderStroke(1.dp, colors.borderLight)
             ) {
                 Row(
                     modifier = Modifier
@@ -545,14 +553,14 @@ private fun RenterBillItemCard(
                             text = if (isHindi) "भुगतान: ₹${"%.0f".format(bill.paidAmount)}" else "Paid: ₹${"%.0f".format(bill.paidAmount)}",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = RentPaidGreen
+                            color = colors.rentPaidText
                         )
                         if (remaining > 0) {
                             Text(
                                 text = if (isHindi) "शेष: ₹${"%.0f".format(remaining)}" else "Due: ₹${"%.0f".format(remaining)}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = RentDueRed
+                                color = colors.rentDueText
                             )
                         }
                     }
@@ -585,9 +593,9 @@ private fun RenterBillItemCard(
             if (canPay && bill.status != "PAID" && remaining > 0.0) {
                 Button(
                     onClick = { onPayClick(remaining) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RentPaidGreen,
+                        containerColor = colors.brandPrimary,
                         contentColor = Color.White
                     ),
                     modifier = Modifier
@@ -762,10 +770,10 @@ private fun RenterPaymentReceiptCard(
             ) {
                 OutlinedButton(
                     onClick = onViewDetails,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -774,11 +782,11 @@ private fun RenterPaymentReceiptCard(
 
                 Button(
                     onClick = onDownloadPdf,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.brandPrimary, contentColor = Color.White),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("renter_receipt_pdf_btn_${payment.id}")
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -796,44 +804,17 @@ fun EmptyRenterLedgerBox(
     title: String,
     subtitle: String
 ) {
-    val colors = AppTheme.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(AccentBlue.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = AccentBlue,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-            Text(
-                text = title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
-            Text(
-                text = subtitle,
-                fontSize = 13.sp,
-                color = colors.textMuted,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-        }
+        AppEmptyState(
+            icon = icon,
+            title = title,
+            subtitle = subtitle
+        )
     }
 }
 

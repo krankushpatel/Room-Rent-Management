@@ -55,20 +55,6 @@ data class RoommateState(
     var aadharPhotoUri: String? = null
 )
 
-@Composable
-private fun appOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color(0xFF0F172A),
-    unfocusedTextColor = Color(0xFF0F172A),
-    focusedLabelColor = AccentBlue,
-    unfocusedLabelColor = Slate700,
-    focusedPlaceholderColor = Color(0xFF94A3B8),
-    unfocusedPlaceholderColor = Color(0xFF94A3B8),
-    focusedBorderColor = AccentBlue,
-    unfocusedBorderColor = Color(0xFFCBD5E1),
-    focusedContainerColor = Color.White,
-    unfocusedContainerColor = Color.White
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddRenterDialog(
@@ -80,6 +66,7 @@ fun AddRenterDialog(
     onSaveRenter: (RenterEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val colors = AppTheme.colors
     val coroutineScope = rememberCoroutineScope()
     val calendar = Calendar.getInstance()
     val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
@@ -379,198 +366,216 @@ fun AddRenterDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.92f)
-                .testTag("add_renter_dialog"),
-            shape = RoundedCornerShape(20.dp),
-            color = Color.White
+        AdaptiveContentContainer(
+            maxWidth = 760.dp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp)
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.94f)
+                    .testTag("add_renter_dialog"),
+                shape = RoundedCornerShape(24.dp),
+                color = colors.dialogBg,
+                border = BorderStroke(1.dp, colors.border),
+                tonalElevation = 6.dp
             ) {
-                // Header Bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Slate900)
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PersonAdd,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = if (renterToEdit != null) tr("Edit Renter Details", "विवरण बदलें") else tr("Add New Renter", "नया किरायेदार"),
-                                    color = Color.White,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = when (currentStep) {
-                                        1 -> tr("Step 1/4: Basic Profile & Contact", "स्टेप 1/4: बेसिक जानकारी")
-                                        2 -> tr("Step 2/4: KYC & Permanent Address", "स्टेप 2/4: पहचान और पता")
-                                        3 -> tr("Step 3/4: Room & Occupancy Details", "स्टेप 3/4: कमरा और रहने वाले")
-                                        else -> tr("Step 4/4: Financials & Utilities", "स्टेप 4/4: किराया, सिक्योरिटी और मीटर")
-                                    },
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = Color.White
-                            )
-                        }
-                    }
-                }
-
-                // Step Content Body
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    // Inline Error Alert Box
-                    if (errorMessage.isNotBlank() && errorMessage != "SAVING") {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = RentDueRedBg,
-                            border = BorderStroke(1.dp, RentDueRedBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    // Header Bar
+                    Surface(
+                        color = colors.surfaceCard,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = "Error",
-                                    tint = RentDueRed
-                                )
-                                Text(
-                                    text = errorMessage,
-                                    color = RentDueRed,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.brandPrimary.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PersonAdd,
+                                            contentDescription = null,
+                                            tint = colors.brandPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = if (renterToEdit != null) tr("Edit Renter Details", "विवरण बदलें") else tr("Add New Renter", "नया किरायेदार"),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = when (currentStep) {
+                                                1 -> tr("Step 1/4: Basic Profile & Contact", "स्टेप 1/4: बेसिक जानकारी")
+                                                2 -> tr("Step 2/4: KYC & Permanent Address", "स्टेप 2/4: पहचान और पता")
+                                                3 -> tr("Step 3/4: Room & Occupancy Details", "स्टेप 3/4: कमरा और रहने वाले")
+                                                else -> tr("Step 4/4: Financials & Utilities", "स्टेप 4/4: किराया, सिक्योरिटी और मीटर")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textMuted,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close",
+                                        tint = colors.textMuted
+                                    )
+                                }
                             }
+                            HorizontalDivider(color = colors.borderLight)
                         }
                     }
 
-                    when (currentStep) {
-                        // ==========================================
-                        // STEP 1: BASIC PROFILE & CONTACT
-                        // ==========================================
-                        1 -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Slate50),
-                                    border = BorderStroke(1.dp, Slate100)
+                    // Step Content Body
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Inline Error Alert Box
+                        if (errorMessage.isNotBlank() && errorMessage != "SAVING") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.rentDueBg,
+                                border = BorderStroke(1.dp, colors.rentDueBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = "Error",
+                                        tint = colors.rentDueText
+                                    )
+                                    Text(
+                                        text = errorMessage,
+                                        color = colors.rentDueText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        when (currentStep) {
+                            // ==========================================
+                            // STEP 1: BASIC PROFILE & CONTACT
+                            // ==========================================
+                            1 -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                        border = BorderStroke(1.dp, colors.borderLight)
                                     ) {
-                                        Text(
-                                            text = tr("Step 1 of 4: Basic Profile & Contact Information", "स्टेप 1/4: बेसिक जानकारी"),
-                                            fontWeight = FontWeight.Bold,
-                                            color = Slate900,
-                                            fontSize = 15.sp
-                                        )
-
-                                        // Profile Photo Avatar
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(76.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFFE2E8F0))
-                                                    .border(2.dp, AccentBlue, CircleShape)
-                                                    .clickable { profileImageLauncher.launch("image/*") },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (RenterKycUtils.isImageUriOrDataUrl(profilePhotoUri)) {
-                                                    AsyncImage(
-                                                        model = profilePhotoUri,
-                                                        contentDescription = "Profile Photo",
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        contentScale = ContentScale.Crop
-                                                    )
-                                                } else if (RenterKycUtils.isAvatarKey(profilePhotoUri)) {
-                                                    Text(text = getAvatarEmoji(profilePhotoUri), fontSize = 34.sp)
-                                                } else {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Person,
-                                                        contentDescription = null,
-                                                        tint = Color(0xFF64748B),
-                                                        modifier = Modifier.size(36.dp)
-                                                    )
-                                                }
+                                            Text(
+                                                text = tr("Step 1 of 4: Basic Profile & Contact Information", "स्टेप 1/4: बेसिक जानकारी"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
 
+                                            // Profile Photo Avatar
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                            ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .size(24.dp)
+                                                        .size(76.dp)
                                                         .clip(CircleShape)
-                                                        .background(AccentBlue),
+                                                        .background(colors.surfaceVariant)
+                                                        .border(2.dp, colors.accentBlue, CircleShape)
+                                                        .clickable { profileImageLauncher.launch("image/*") },
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.CameraAlt,
-                                                        contentDescription = "Take Photo",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(13.dp)
+                                                    if (RenterKycUtils.isImageUriOrDataUrl(profilePhotoUri)) {
+                                                        AsyncImage(
+                                                            model = profilePhotoUri,
+                                                            contentDescription = "Profile Photo",
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Crop
+                                                        )
+                                                    } else if (RenterKycUtils.isAvatarKey(profilePhotoUri)) {
+                                                        Text(text = getAvatarEmoji(profilePhotoUri), fontSize = 34.sp)
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Person,
+                                                            contentDescription = null,
+                                                            tint = colors.textMuted,
+                                                            modifier = Modifier.size(36.dp)
+                                                        )
+                                                    }
+
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colors.accentBlue),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.CameraAlt,
+                                                            contentDescription = "Take Photo",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Column {
+                                                    Text(
+                                                        text = tr("Profile Photo (Optional)", "प्रोफाइल फोटो (वैकल्पिक)"),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colors.textPrimary
+                                                    )
+                                                    Text(
+                                                        text = if (profilePhotoUri != null) tr("Photo selected", "फोटो चुनी गई") else tr("Tap avatar to select photo", "फोटो चुनने के लिए अवतार पर टैप करें"),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (profilePhotoUri != null) colors.rentPaidText else colors.textSecondary
                                                     )
                                                 }
                                             }
-
-                                            Column {
-                                                Text(
-                                                    text = tr("Profile Photo (Optional)", "प्रोफाइल फोटो (वैकल्पिक)"),
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Slate900
-                                                )
-                                                Text(
-                                                    text = if (profilePhotoUri != null) tr("Photo selected", "फोटो चुनी गई") else tr("Tap avatar to select photo", "फोटो चुनने के लिए अवतार पर टैप करें"),
-                                                    fontSize = 12.sp,
-                                                    color = if (profilePhotoUri != null) RentPaidGreen else Slate700
-                                                )
-                                            }
-                                        }
 
                                         // Full Name (Required)
                                         OutlinedTextField(
@@ -583,7 +588,7 @@ fun AddRenterDialog(
                                                 .testTag("full_name_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         // Mobile Number (Required, 10 digits)
@@ -598,7 +603,7 @@ fun AddRenterDialog(
                                                 .testTag("mobile_number_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         // Emergency Contact Number (Optional)
@@ -613,7 +618,7 @@ fun AddRenterDialog(
                                                 .testTag("emergency_contact_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
                                     }
                                 }
@@ -687,7 +692,7 @@ fun AddRenterDialog(
                                                 .testTag("family_head_aadhar_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         // Dual-Side Aadhaar Upload Section
@@ -799,8 +804,8 @@ fun AddRenterDialog(
                                                                         fullscreenSecondaryPreviewUri = familyAadharBackPhotoUri
                                                                         fullscreenInitialTab = 0
                                                                     },
-                                                                color = Color(0xFFFEF2F2),
-                                                                border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                color = colors.rentDueBg,
+                                                                border = BorderStroke(1.dp, colors.rentDueBorder),
                                                                 shape = RoundedCornerShape(8.dp)
                                                             ) {
                                                                 Column(
@@ -810,24 +815,24 @@ fun AddRenterDialog(
                                                                     Icon(
                                                                         imageVector = Icons.Default.PictureAsPdf,
                                                                         contentDescription = "PDF Document",
-                                                                        tint = Color(0xFFDC2626),
+                                                                        tint = colors.rentDueText,
                                                                         modifier = Modifier.size(20.dp)
                                                                     )
                                                                     Text(
                                                                         text = "PDF View",
                                                                         fontSize = 10.sp,
                                                                         fontWeight = FontWeight.Bold,
-                                                                        color = Color(0xFF991B1B)
+                                                                        color = colors.rentDueText
                                                                     )
                                                                 }
                                                             }
                                                         } else {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .size(46.dp)
+                                                                    .size(48.dp)
                                                                     .clip(RoundedCornerShape(8.dp))
-                                                                    .background(Color(0xFFF1F5F9))
-                                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                                    .background(colors.surfaceVariant)
+                                                                    .border(1.dp, colors.rentPaidText, RoundedCornerShape(8.dp))
                                                                     .clickable {
                                                                         fullscreenPreviewUri = familyAadharPhotoUri
                                                                         fullscreenSecondaryPreviewUri = familyAadharBackPhotoUri
@@ -845,9 +850,9 @@ fun AddRenterDialog(
 
                                                         IconButton(
                                                             onClick = { familyAadharPhotoUri = null },
-                                                            modifier = Modifier.size(28.dp)
+                                                            modifier = Modifier.size(48.dp)
                                                         ) {
-                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                         }
                                                     }
                                                 }
@@ -857,9 +862,9 @@ fun AddRenterDialog(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color(0xFFDADDDE))
-                                                    .border(1.dp, Color(0xFFB0B7BA), RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colors.surfaceCard)
+                                                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
                                                     .padding(10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -868,29 +873,30 @@ fun AddRenterDialog(
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         Text(
                                                             text = "2. " + tr("Back Side (Address / पता)", "पिछला भाग (पता / विवरण)"),
-                                                            fontSize = 12.sp,
+                                                            style = MaterialTheme.typography.labelLarge,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = Slate900
+                                                            color = colors.textPrimary
                                                         )
                                                         if (familyAadharBackPhotoUri != null) {
                                                             Spacer(modifier = Modifier.width(4.dp))
-                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RentPaidGreen, modifier = Modifier.size(14.dp))
+                                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = colors.rentPaidText, modifier = Modifier.size(14.dp))
                                                         }
                                                     }
                                                     Text(
                                                         text = tr("Optional if 2-page PDF", "यदि PDF में दोनों साइड हैं तो जरूरी नहीं"),
-                                                        fontSize = 10.sp,
-                                                        color = Color(0xFF64748B)
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = colors.textMuted
                                                     )
-                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Spacer(modifier = Modifier.height(6.dp))
                                                     OutlinedButton(
                                                         onClick = {
                                                             pendingAadharTarget = "FAMILY_BACK"
                                                             aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
                                                         },
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
                                                     ) {
                                                         Icon(
                                                             imageVector = if (familyAadharBackPhotoUri != null && FileCompressionUtils.isPdf(context, familyAadharBackPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
@@ -901,7 +907,7 @@ fun AddRenterDialog(
                                                         Text(
                                                             text = if (familyAadharBackPhotoUri != null) tr("Change Back", "बदलें") else tr("Upload Back (JPG/PDF)", "अपलोड करें"),
                                                             fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 11.sp
+                                                            style = MaterialTheme.typography.labelMedium
                                                         )
                                                     }
                                                 }
@@ -921,8 +927,8 @@ fun AddRenterDialog(
                                                                         fullscreenSecondaryPreviewUri = if (familyAadharPhotoUri != null) familyAadharBackPhotoUri else null
                                                                         fullscreenInitialTab = if (familyAadharPhotoUri != null) 1 else 0
                                                                     },
-                                                                color = Color(0xFFFEF2F2),
-                                                                border = BorderStroke(1.dp, Color(0xFFF87171)),
+                                                                color = colors.rentDueBg,
+                                                                border = BorderStroke(1.dp, colors.rentDueBorder),
                                                                 shape = RoundedCornerShape(8.dp)
                                                             ) {
                                                                 Column(
@@ -932,24 +938,24 @@ fun AddRenterDialog(
                                                                     Icon(
                                                                         imageVector = Icons.Default.PictureAsPdf,
                                                                         contentDescription = "PDF Document",
-                                                                        tint = Color(0xFFDC2626),
+                                                                        tint = colors.rentDueText,
                                                                         modifier = Modifier.size(20.dp)
                                                                     )
                                                                     Text(
                                                                         text = "PDF View",
                                                                         fontSize = 10.sp,
                                                                         fontWeight = FontWeight.Bold,
-                                                                        color = Color(0xFF991B1B)
+                                                                        color = colors.rentDueText
                                                                     )
                                                                 }
                                                             }
                                                         } else {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .size(46.dp)
+                                                                    .size(48.dp)
                                                                     .clip(RoundedCornerShape(8.dp))
-                                                                    .background(Color(0xFFF1F5F9))
-                                                                    .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
+                                                                    .background(colors.surfaceVariant)
+                                                                    .border(1.dp, colors.rentPaidText, RoundedCornerShape(8.dp))
                                                                     .clickable {
                                                                         fullscreenPreviewUri = familyAadharPhotoUri ?: familyAadharBackPhotoUri
                                                                         fullscreenSecondaryPreviewUri = if (familyAadharPhotoUri != null) familyAadharBackPhotoUri else null
@@ -967,9 +973,9 @@ fun AddRenterDialog(
 
                                                         IconButton(
                                                             onClick = { familyAadharBackPhotoUri = null },
-                                                            modifier = Modifier.size(28.dp)
+                                                            modifier = Modifier.size(48.dp)
                                                         ) {
-                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                         }
                                                     }
                                                 }
@@ -980,9 +986,9 @@ fun AddRenterDialog(
 
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Slate50),
-                                    border = BorderStroke(1.dp, Slate100)
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                                    border = BorderStroke(1.dp, colors.borderLight)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -993,8 +999,8 @@ fun AddRenterDialog(
                                         Text(
                                             text = tr("Permanent Address", "स्थाई पता"),
                                             fontWeight = FontWeight.Bold,
-                                            color = Slate900,
-                                            fontSize = 15.sp
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.titleMedium
                                         )
 
                                         // Village / Street / Ward
@@ -1008,7 +1014,7 @@ fun AddRenterDialog(
                                                 .testTag("village_street_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         // Post Office & Police Station
@@ -1026,7 +1032,7 @@ fun AddRenterDialog(
                                                     .testTag("po_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
 
                                             OutlinedTextField(
@@ -1039,7 +1045,7 @@ fun AddRenterDialog(
                                                     .testTag("ps_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                         }
 
@@ -1058,7 +1064,7 @@ fun AddRenterDialog(
                                                     .testTag("district_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
 
                                             OutlinedTextField(
@@ -1071,7 +1077,7 @@ fun AddRenterDialog(
                                                     .testTag("state_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                         }
 
@@ -1087,7 +1093,7 @@ fun AddRenterDialog(
                                                 .testTag("pincode_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
                                     }
                                 }
@@ -1143,7 +1149,7 @@ fun AddRenterDialog(
                                                         .testTag("room_no_input"),
                                                     shape = RoundedCornerShape(10.dp),
                                                     singleLine = true,
-                                                    colors = appOutlinedTextFieldColors()
+                                                    colors = appThemeOutlinedTextFieldColors()
                                                 )
 
                                                 if (vacantRooms.isNotEmpty()) {
@@ -1248,7 +1254,7 @@ fun AddRenterDialog(
                                                         text = tr("Bachelor", "बैचलर"),
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 13.sp,
-                                                        color = if (tenantCategory == "Bachelor") AccentBlue else Slate900
+                                                        color = if (tenantCategory == "Bachelor") colors.accentBlue else colors.textPrimary
                                                     )
                                                 }
                                             }
@@ -1257,8 +1263,8 @@ fun AddRenterDialog(
                                         if (tenantCategory == "Family") {
                                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Surface(
-                                                    color = Color(0xFFF1F5F9),
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = colors.surfaceVariant,
+                                                    shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text(
@@ -1266,8 +1272,8 @@ fun AddRenterDialog(
                                                             "Note: Primary tenant's KYC details recorded in Step 2.",
                                                             "नोट: मुख्य किरायेदार की KYC जानकारी स्टेप 2 में भर दी गई है।"
                                                         ),
-                                                        fontSize = 12.sp,
-                                                        color = Slate700,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.textSecondary,
                                                         modifier = Modifier.padding(10.dp)
                                                     )
                                                 }
@@ -1283,7 +1289,7 @@ fun AddRenterDialog(
                                                         .testTag("family_members_count_input"),
                                                     shape = RoundedCornerShape(10.dp),
                                                     singleLine = true,
-                                                    colors = appOutlinedTextFieldColors()
+                                                    colors = appThemeOutlinedTextFieldColors()
                                                 )
                                             }
                                         } else {
@@ -1291,7 +1297,7 @@ fun AddRenterDialog(
                                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                                 roommates.forEachIndexed { index, roommate ->
                                                     if (index > 0) {
-                                                        HorizontalDivider(color = Color(0xFFCBD5E1))
+                                                        HorizontalDivider(color = colors.borderLight)
                                                     }
 
                                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1303,15 +1309,15 @@ fun AddRenterDialog(
                                                             Text(
                                                                 text = tr("Roommate ${index + 1}", "रूममेट ${index + 1}"),
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = AccentBlue,
-                                                                fontSize = 14.sp
+                                                                color = colors.accentBlue,
+                                                                style = MaterialTheme.typography.titleSmall
                                                             )
                                                             if (index >= 1) {
                                                                 TextButton(
                                                                     onClick = { roommates.removeAt(index) },
-                                                                    contentPadding = PaddingValues(0.dp)
+                                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                                 ) {
-                                                                    Text(tr("Remove", "हटाएं"), color = RentDueRed, fontSize = 12.sp)
+                                                                    Text(tr("Remove", "हटाएं"), color = colors.rentDueText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                                                 }
                                                             }
                                                         }
@@ -1326,7 +1332,7 @@ fun AddRenterDialog(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             shape = RoundedCornerShape(10.dp),
                                                             singleLine = true,
-                                                            colors = appOutlinedTextFieldColors()
+                                                            colors = appThemeOutlinedTextFieldColors()
                                                         )
 
                                                         OutlinedTextField(
@@ -1344,107 +1350,110 @@ fun AddRenterDialog(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             shape = RoundedCornerShape(10.dp),
                                                             singleLine = true,
-                                                            colors = appOutlinedTextFieldColors()
+                                                            colors = appThemeOutlinedTextFieldColors()
                                                         )
 
                                                         Row(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                                         ) {
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    pendingAadharTarget = roommate.id
-                                                                    aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
-                                                                },
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Slate900)
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = if (roommate.aadharPhotoUri != null && FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
-                                                                    contentDescription = null,
-                                                                    modifier = Modifier.size(18.dp)
-                                                                )
-                                                                Spacer(modifier = Modifier.width(6.dp))
-                                                                Text(
-                                                                    text = if (roommate.aadharPhotoUri != null) {
-                                                                        if (FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) tr("Change PDF", "PDF बदलें") else tr("Change Photo", "फोटो बदलें")
-                                                                    } else {
-                                                                        tr("Upload Aadhaar (JPG/PNG/PDF)", "आधार अपलोड (JPG/PNG/PDF)")
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        pendingAadharTarget = roommate.id
+                                                                        aadharDocLauncher.launch(arrayOf("image/*", "application/pdf"))
                                                                     },
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    fontSize = 12.sp
-                                                                )
-                                                            }
+                                                                    shape = RoundedCornerShape(10.dp),
+                                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (roommate.aadharPhotoUri != null && FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) Icons.Default.PictureAsPdf else Icons.Default.FilePresent,
+                                                                        contentDescription = null,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                                    Text(
+                                                                        text = if (roommate.aadharPhotoUri != null) {
+                                                                            if (FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)) tr("Change PDF", "PDF बदलें") else tr("Change Photo", "फोटो बदलें")
+                                                                        } else {
+                                                                            tr("Upload Aadhaar (JPG/PNG/PDF)", "आधार अपलोड (JPG/PNG/PDF)")
+                                                                        },
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        style = MaterialTheme.typography.labelMedium
+                                                                    )
+                                                                }
 
-                                                            if (roommate.aadharPhotoUri != null) {
-                                                                val isPdfDoc = FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)
-                                                                if (isPdfDoc) {
-                                                                    Surface(
-                                                                        modifier = Modifier
-                                                                            .clip(RoundedCornerShape(8.dp))
-                                                                            .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri },
-                                                                        color = Color(0xFFFEF2F2),
-                                                                        border = BorderStroke(1.dp, Color(0xFFF87171)),
-                                                                        shape = RoundedCornerShape(8.dp)
-                                                                    ) {
-                                                                        Row(
-                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                                            verticalAlignment = Alignment.CenterVertically,
-                                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                if (roommate.aadharPhotoUri != null) {
+                                                                    val isPdfDoc = FileCompressionUtils.isPdf(context, roommate.aadharPhotoUri)
+                                                                    if (isPdfDoc) {
+                                                                        Surface(
+                                                                            modifier = Modifier
+                                                                                .clip(RoundedCornerShape(8.dp))
+                                                                                .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri },
+                                                                            color = colors.rentDueBg,
+                                                                            border = BorderStroke(1.dp, colors.rentDueBorder),
+                                                                            shape = RoundedCornerShape(8.dp)
                                                                         ) {
-                                                                            Icon(
-                                                                                imageVector = Icons.Default.PictureAsPdf,
-                                                                                contentDescription = "PDF Document",
-                                                                                tint = Color(0xFFDC2626),
-                                                                                modifier = Modifier.size(18.dp)
-                                                                            )
-                                                                            Text(
-                                                                                text = "PDF <500KB",
-                                                                                fontSize = 10.sp,
-                                                                                fontWeight = FontWeight.Bold,
-                                                                                color = Color(0xFF991B1B)
+                                                                            Row(
+                                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                            ) {
+                                                                                Icon(
+                                                                                    imageVector = Icons.Default.PictureAsPdf,
+                                                                                    contentDescription = "PDF Document",
+                                                                                    tint = colors.rentDueText,
+                                                                                    modifier = Modifier.size(18.dp)
+                                                                                )
+                                                                                Text(
+                                                                                    text = "PDF <500KB",
+                                                                                    fontSize = 10.sp,
+                                                                                    fontWeight = FontWeight.Bold,
+                                                                                    color = colors.rentDueText
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .size(48.dp)
+                                                                                .clip(RoundedCornerShape(8.dp))
+                                                                                .border(1.dp, colors.rentPaidText, RoundedCornerShape(8.dp))
+                                                                                .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri }
+                                                                        ) {
+                                                                            AsyncImage(
+                                                                                model = roommate.aadharPhotoUri,
+                                                                                contentDescription = "Aadhaar Photo",
+                                                                                modifier = Modifier.fillMaxSize(),
+                                                                                contentScale = ContentScale.Crop
                                                                             )
                                                                         }
-                                                                    }
-                                                                } else {
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .size(44.dp)
-                                                                            .clip(RoundedCornerShape(8.dp))
-                                                                            .border(1.dp, RentPaidGreen, RoundedCornerShape(8.dp))
-                                                                            .clickable { fullscreenPreviewUri = roommate.aadharPhotoUri }
-                                                                    ) {
-                                                                        AsyncImage(
-                                                                            model = roommate.aadharPhotoUri,
-                                                                            contentDescription = "Aadhaar Photo",
-                                                                            modifier = Modifier.fillMaxSize(),
-                                                                            contentScale = ContentScale.Crop
-                                                                        )
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
-                                                }
 
                                                 OutlinedButton(
                                                     onClick = { roommates.add(RoommateState()) },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    border = BorderStroke(1.dp, AccentBlue)
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = BorderStroke(1.dp, colors.accentBlue)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Add,
                                                         contentDescription = null,
-                                                        tint = AccentBlue,
+                                                        tint = colors.accentBlue,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        text = tr("+ Add Another Roommate", "+ दूसरा रूममेट जोड़ें"),
-                                                        color = AccentBlue,
+                                                        text = tr("Add Another Roommate", "दूसरा रूममेट जोड़ें"),
+                                                        color = colors.accentBlue,
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp
+                                                        style = MaterialTheme.typography.labelLarge
                                                     )
                                                 }
                                             }
@@ -1494,7 +1503,7 @@ fun AddRenterDialog(
                                                     .testTag("total_security_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
 
                                             OutlinedTextField(
@@ -1508,7 +1517,7 @@ fun AddRenterDialog(
                                                     .testTag("security_paid_input"),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                         }
 
@@ -1561,7 +1570,7 @@ fun AddRenterDialog(
                                                 .fillMaxWidth()
                                                 .clickable { showDatePicker(securityDepositDate) { securityDepositDate = it } },
                                             shape = RoundedCornerShape(10.dp),
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         if (balanceDue > 0) {
@@ -1591,7 +1600,7 @@ fun AddRenterDialog(
                                                         }
                                                     },
                                                 shape = RoundedCornerShape(10.dp),
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                         }
                                     }
@@ -1628,7 +1637,7 @@ fun AddRenterDialog(
                                                 .testTag("step4_monthly_rent_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -1646,7 +1655,7 @@ fun AddRenterDialog(
                                                 },
                                                 modifier = Modifier.fillMaxWidth(),
                                                 shape = RoundedCornerShape(10.dp),
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                             Box(
                                                 modifier = Modifier
@@ -1730,7 +1739,7 @@ fun AddRenterDialog(
                                                 .testTag("initial_meter_input"),
                                             shape = RoundedCornerShape(10.dp),
                                             singleLine = true,
-                                            colors = appOutlinedTextFieldColors()
+                                            colors = appThemeOutlinedTextFieldColors()
                                         )
 
                                         Row(
@@ -1787,7 +1796,7 @@ fun AddRenterDialog(
                                                 modifier = Modifier.weight(1f),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
 
                                             OutlinedTextField(
@@ -1799,7 +1808,7 @@ fun AddRenterDialog(
                                                 modifier = Modifier.weight(1f),
                                                 shape = RoundedCornerShape(10.dp),
                                                 singleLine = true,
-                                                colors = appOutlinedTextFieldColors()
+                                                colors = appThemeOutlinedTextFieldColors()
                                             )
                                         }
                                     }
@@ -2010,6 +2019,7 @@ fun AddRenterDialog(
                 }
             }
         }
+    }
     }
 
     // Image Cropper Dialog handler

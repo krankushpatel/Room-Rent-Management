@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,8 +9,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HomeWork
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,11 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
+import com.example.ui.components.AppEmptyState
+import com.example.ui.components.AppStatusPill
 import com.example.ui.components.RenterCard
 import com.example.ui.theme.*
 
@@ -31,12 +38,14 @@ fun RentersDirectoryScreen(
     renters: List<RenterEntity>,
     rooms: List<RoomEntity>,
     bills: List<BillEntity> = emptyList(),
+    selectedLanguage: String = "EN",
     onAddRenterClick: (String?) -> Unit,
     onAddRoomClick: () -> Unit,
     onEditRoomClick: (RoomEntity) -> Unit = {},
     onCollectClick: (RenterEntity) -> Unit,
     onHistoryClick: (RenterEntity) -> Unit
 ) {
+    val isHindi = selectedLanguage == "HI"
     var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "UNPAID", "PAID", "VACANT", "ALL_ROOMS"
 
     val occupiedRoomNumbers = remember(renters) {
@@ -53,11 +62,15 @@ fun RentersDirectoryScreen(
         return (pendingAdv + rRentDue) > 0
     }
 
-    val filteredRenters = remember(renters, bills, selectedFilter) {
+    val activeRenters = remember(renters) { renters.filter { it.status == "ACTIVE" } }
+    val dueRentersCount = remember(activeRenters) { activeRenters.count { renterHasDue(it) } }
+    val settledRentersCount = remember(activeRenters) { activeRenters.count { !renterHasDue(it) } }
+
+    val filteredRenters = remember(activeRenters, selectedFilter) {
         when (selectedFilter) {
-            "UNPAID" -> renters.filter { it.status == "ACTIVE" && renterHasDue(it) }
-            "PAID" -> renters.filter { it.status == "ACTIVE" && !renterHasDue(it) }
-            else -> renters.filter { it.status == "ACTIVE" }
+            "UNPAID" -> activeRenters.filter { renterHasDue(it) }
+            "PAID" -> activeRenters.filter { !renterHasDue(it) }
+            else -> activeRenters
         }
     }
 
@@ -81,42 +94,62 @@ fun RentersDirectoryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Renters",
+                                text = if (isHindi) "किरायेदार और कमरे" else "Renters & Rooms",
+                                style = MaterialTheme.typography.titleLarge,
                                 color = colors.textPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Track rent details",
-                                color = colors.textMuted,
-                                fontSize = 12.sp
+                                text = if (isHindi) {
+                                    "${activeRenters.size} सक्रिय • ${vacantRooms.size} खाली कमरे"
+                                } else {
+                                    "${activeRenters.size} active • ${vacantRooms.size} vacant rooms"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
                             )
                         }
 
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         OutlinedButton(
                             onClick = onAddRoomClick,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.surfaceCard,
+                                contentColor = colors.textPrimary
+                            ),
+                            border = BorderStroke(1.dp, colors.border),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("directory_add_room_button")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(imageVector = Icons.Default.HomeWork, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("+ Room", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
+                            Icon(
+                                imageVector = Icons.Default.HomeWork,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.brandPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isHindi) "+ कमरा" else "+ Room",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
-                    HorizontalDivider(color = colors.border, thickness = 1.dp)
+                    HorizontalDivider(color = colors.borderLight, thickness = 1.dp)
                 }
             }
 
@@ -124,53 +157,143 @@ fun RentersDirectoryScreen(
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    val activeRentersCount = remember(renters) { renters.count { it.status == "ACTIVE" } }
+                    val isSelected = selectedFilter == "ALL"
                     FilterChip(
-                        selected = selectedFilter == "ALL",
+                        selected = isSelected,
                         onClick = { selectedFilter = "ALL" },
-                        label = { Text("All Renters ($activeRentersCount)") }
+                        label = {
+                            Text(
+                                text = if (isHindi) "सभी (${activeRenters.size})" else "All Renters (${activeRenters.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.brandPrimary,
+                            selectedLabelColor = Color.White,
+                            containerColor = colors.surfaceCard,
+                            labelColor = colors.textPrimary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colors.border,
+                            selectedBorderColor = colors.brandPrimary
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
                     )
                 }
                 item {
+                    val isSelected = selectedFilter == "UNPAID"
                     FilterChip(
-                        selected = selectedFilter == "UNPAID",
+                        selected = isSelected,
                         onClick = { selectedFilter = "UNPAID" },
                         label = {
                             Text(
-                                "Due (${renters.count { it.status == "ACTIVE" && renterHasDue(it) }})",
-                                color = RentDueRed
+                                text = if (isHindi) "बाकी ($dueRentersCount)" else "Due ($dueRentersCount)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.rentDueBg,
+                            selectedLabelColor = colors.rentDueText,
+                            containerColor = colors.surfaceCard,
+                            labelColor = colors.rentDueText
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colors.border,
+                            selectedBorderColor = colors.rentDueBorder
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
                     )
                 }
                 item {
+                    val isSelected = selectedFilter == "PAID"
                     FilterChip(
-                        selected = selectedFilter == "PAID",
+                        selected = isSelected,
                         onClick = { selectedFilter = "PAID" },
                         label = {
                             Text(
-                                "Settled (${renters.count { it.status == "ACTIVE" && !renterHasDue(it) }})",
-                                color = RentPaidGreen
+                                text = if (isHindi) "जमा ($settledRentersCount)" else "Settled ($settledRentersCount)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.rentPaidBg,
+                            selectedLabelColor = colors.rentPaidText,
+                            containerColor = colors.surfaceCard,
+                            labelColor = colors.rentPaidText
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colors.border,
+                            selectedBorderColor = colors.rentPaidBorder
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
                     )
                 }
                 item {
+                    val isSelected = selectedFilter == "VACANT"
                     FilterChip(
-                        selected = selectedFilter == "VACANT",
+                        selected = isSelected,
                         onClick = { selectedFilter = "VACANT" },
-                        label = { Text("Vacant Rooms (${vacantRooms.size})") }
+                        label = {
+                            Text(
+                                text = if (isHindi) "खाली कमरे (${vacantRooms.size})" else "Vacant Rooms (${vacantRooms.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.advancePurpleBg,
+                            selectedLabelColor = colors.advancePurpleText,
+                            containerColor = colors.surfaceCard,
+                            labelColor = colors.textPrimary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colors.border,
+                            selectedBorderColor = colors.advancePurpleBorder
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
                     )
                 }
                 item {
+                    val isSelected = selectedFilter == "ALL_ROOMS"
                     FilterChip(
-                        selected = selectedFilter == "ALL_ROOMS",
+                        selected = isSelected,
                         onClick = { selectedFilter = "ALL_ROOMS" },
-                        label = { Text("All Rooms (${rooms.size})") }
+                        label = {
+                            Text(
+                                text = if (isHindi) "सभी कमरे (${rooms.size})" else "All Rooms (${rooms.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.brandPrimary,
+                            selectedLabelColor = Color.White,
+                            containerColor = colors.surfaceCard,
+                            labelColor = colors.textPrimary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colors.border,
+                            selectedBorderColor = colors.brandPrimary
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
                     )
                 }
             }
@@ -183,34 +306,29 @@ fun RentersDirectoryScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(32.dp),
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (selectedFilter == "VACANT") "All rooms are currently occupied!" else "No rooms added yet.",
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = onAddRoomClick,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (colors.isDark) Color(0xFF38BDF8) else Slate900
-                                )
-                            ) {
-                                Text(
-                                    "Add New Room",
-                                    color = if (colors.isDark) Color(0xFF0F172A) else Color.White
-                                )
-                            }
-                        }
+                        AppEmptyState(
+                            icon = Icons.Default.MeetingRoom,
+                            title = if (selectedFilter == "VACANT") {
+                                if (isHindi) "सभी कमरे अभी भरे हैं!" else "All rooms are currently occupied"
+                            } else {
+                                if (isHindi) "अभी कोई कमरा नहीं जोड़ा गया है" else "No rooms added yet"
+                            },
+                            subtitle = if (selectedFilter == "VACANT") {
+                                if (isHindi) "आप एक नया कमरा जोड़ सकते हैं या 'सभी कमरे' देख सकते हैं।" else "Add another room to your property or view all existing rooms."
+                            } else {
+                                if (isHindi) "किराया और बिजली दर सेट करने के लिए अपना पहला कमरा जोड़ें।" else "Add your first room with default monthly rent and utility rates."
+                            },
+                            actionLabel = if (isHindi) "+ नया कमरा जोड़ें" else "+ Add New Room",
+                            onActionClick = onAddRoomClick
+                        )
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(roomsToDisplay, key = { it.id }) { room ->
@@ -220,85 +338,99 @@ fun RentersDirectoryScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                                border = BorderStroke(1.dp, colors.borderLight),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(16.dp),
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(
                                                 text = room.roomNumber,
+                                                style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 18.sp,
-                                                color = colors.textPrimary
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            // Pencil Edit Icon
                                             IconButton(
                                                 onClick = { onEditRoomClick(room) },
-                                                modifier = Modifier.size(28.dp)
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("edit_room_${room.id}")
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Edit,
-                                                    contentDescription = "Edit Room Details",
+                                                    contentDescription = if (isHindi) "कमरा संपादित करें" else "Edit Room Details",
                                                     tint = colors.textMuted,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
 
-                                        Spacer(modifier = Modifier.height(2.dp))
-
                                         Text(
-                                            text = "${room.floor} | Rent: ₹${"%,.0f".format(room.defaultMonthlyRent)} | Water: ₹${"%,.0f".format(room.defaultWaterBill)}",
-                                            fontSize = 12.sp,
+                                            text = buildString {
+                                                if (room.floor.isNotBlank()) append("${room.floor} • ")
+                                                append(if (isHindi) "किराया: ₹${"%,.0f".format(room.defaultMonthlyRent)}" else "Rent: ₹${"%,.0f".format(room.defaultMonthlyRent)}")
+                                                if (room.defaultWaterBill > 0) {
+                                                    append(if (isHindi) " • पानी: ₹${"%,.0f".format(room.defaultWaterBill)}" else " • Water: ₹${"%,.0f".format(room.defaultWaterBill)}")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = colors.textMuted
                                         )
 
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (isOccupied) {
-                                                if (colors.isDark) Color(0xFF1E293B) else Color(0xFFDADDDE)
+                                        Spacer(modifier = Modifier.height(2.dp))
+
+                                        AppStatusPill(
+                                            text = if (isOccupied) {
+                                                if (isHindi) "भरा हुआ (OCCUPIED)" else "OCCUPIED"
                                             } else {
-                                                if (colors.isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else RentPaidGreenBg
+                                                if (isHindi) "खाली (VACANT)" else "VACANT"
                                             },
-                                            border = androidx.compose.foundation.BorderStroke(
-                                                1.dp,
-                                                if (isOccupied) colors.border else RentPaidGreenBorder
-                                            ),
-                                            modifier = Modifier.padding(top = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isOccupied) "OCCUPIED" else "VACANT",
-                                                color = if (isOccupied) (if (colors.isDark) Color(0xFFCBD5E1) else Color(0xFF1F2937)) else RentPaidGreen,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                            backgroundColor = if (isOccupied) colors.surfaceVariant else colors.rentPaidBg,
+                                            textColor = if (isOccupied) colors.textSecondary else colors.rentPaidText,
+                                            borderColor = if (isOccupied) colors.border else colors.rentPaidBorder,
+                                            icon = if (isOccupied) Icons.Default.MeetingRoom else Icons.Default.CheckCircle
+                                        )
                                     }
 
                                     if (!isOccupied) {
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Button(
                                             onClick = { onAddRenterClick(room.roomNumber) },
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colors.brandPrimary,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("assign_room_${room.id}")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.PersonAdd,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(16.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("+ Assign", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isHindi) "अलॉट करें" else "Assign",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
@@ -312,19 +444,29 @@ fun RentersDirectoryScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(32.dp),
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "No renters found in this filter.",
-                            color = colors.textMuted,
-                            fontSize = 14.sp
+                        AppEmptyState(
+                            icon = Icons.Default.People,
+                            title = when (selectedFilter) {
+                                "UNPAID" -> if (isHindi) "कोई बकाया किरायेदार नहीं" else "No Pending Dues"
+                                "PAID" -> if (isHindi) "कोई चुकता किरायेदार नहीं मिला" else "No Settled Renters"
+                                else -> if (isHindi) "अभी कोई किरायेदार नहीं जुड़ा है" else "No Active Renters Yet"
+                            },
+                            subtitle = when (selectedFilter) {
+                                "UNPAID" -> if (isHindi) "सभी किरायेदारों का भुगतान पूरा हो चुका है।" else "Great! All active renters are up to date on payments."
+                                "PAID" -> if (isHindi) "भुगतान दर्ज करने के बाद चुकता किरायेदार यहाँ दिखेंगे।" else "Renters with zero pending balance will appear here."
+                                else -> if (isHindi) "नीचे 'किरायेदार जोड़ें' बटन दबाकर पहला किरायेदार जोड़ें।" else "Tap Add Renter below to assign a room and start tracking rent."
+                            },
+                            actionLabel = if (selectedFilter == "ALL") (if (isHindi) "+ किरायेदार जोड़ें" else "+ Add Renter") else null,
+                            onActionClick = if (selectedFilter == "ALL") ({ onAddRenterClick(null) }) else null
                         )
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(filteredRenters, key = { it.id }) { renter ->
@@ -341,24 +483,23 @@ fun RentersDirectoryScreen(
             }
         }
 
-        // Floating Action Button (FAB): "+ Add Renter"
-        FloatingActionButton(
+        // Extended Floating Action Button (FAB): "+ Add Renter"
+        ExtendedFloatingActionButton(
             onClick = { onAddRenterClick(null) },
-            containerColor = RentPaidGreen,
+            containerColor = colors.brandPrimary,
             contentColor = Color.White,
+            icon = { Icon(imageVector = Icons.Default.Add, contentDescription = null) },
+            text = {
+                Text(
+                    text = if (isHindi) "किरायेदार जोड़ें" else "Add Renter",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("add_renter_fab")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Add Renter")
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add Renter", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-        }
+        )
     }
 }

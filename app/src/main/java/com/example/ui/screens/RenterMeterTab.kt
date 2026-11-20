@@ -40,6 +40,9 @@ import coil.compose.AsyncImage
 import com.example.data.model.BillEntity
 import com.example.data.model.MeterSubmissionItem
 import com.example.data.model.RenterEntity
+import com.example.ui.components.AppEmptyState
+import com.example.ui.components.AppStatusPill
+import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
 import com.example.util.RentBillingUtils
@@ -432,9 +435,9 @@ fun RenterMeterTab(
                             TextButton(
                                 onClick = { showAllMonthsDropdown = true },
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("renter_month_dropdown_btn"),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp), tint = AccentBlue)
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -588,8 +591,8 @@ fun RenterMeterTab(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFF1F5F9),
-                            border = BorderStroke(1.dp, colors.border),
+                            color = colors.surfaceVariant,
+                            border = BorderStroke(1.dp, colors.borderLight),
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -608,7 +611,7 @@ fun RenterMeterTab(
                                 Text(
                                     text = if (isHindi) "ऑटो-लॉक्ड" else "Auto-locked",
                                     fontSize = 10.sp,
-                                    color = RentPaidGreen
+                                    color = colors.rentPaidText
                                 )
                             }
                         }
@@ -625,6 +628,7 @@ fun RenterMeterTab(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             shape = RoundedCornerShape(12.dp),
+                            colors = appThemeOutlinedTextFieldColors(),
                             modifier = Modifier
                                 .weight(1.2f)
                                 .testTag("renter_current_reading_input")
@@ -798,8 +802,8 @@ fun RenterMeterTab(
                                     onClick = { attachedPhotoUri = null },
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(8.dp)
-                                        .size(36.dp)
+                                        .padding(6.dp)
+                                        .size(48.dp)
                                         .background(Color.Black.copy(alpha = 0.65f), CircleShape)
                                 ) {
                                     Icon(Icons.Default.Close, contentDescription = "Remove Photo", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -815,6 +819,7 @@ fun RenterMeterTab(
                         placeholder = { Text(if (isHindi) "जैसे: नवंबर मीटर रीडिंग" else "e.g., Clear sub-meter photo") },
                         maxLines = 2,
                         shape = RoundedCornerShape(12.dp),
+                        colors = appThemeOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -871,19 +876,11 @@ fun RenterMeterTab(
 
         if (submissions.isEmpty()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isHindi) "आपने अभी तक कोई मीटर रीडिंग नहीं भेजी है।" else "No meter readings submitted yet.",
-                        fontSize = 13.sp,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
+                AppEmptyState(
+                    icon = Icons.Default.ElectricMeter,
+                    title = if (isHindi) "कोई रीडिंग इतिहास नहीं" else "No Submissions Yet",
+                    subtitle = if (isHindi) "आपने अभी तक कोई मीटर रीडिंग नहीं भेजी है।" else "Your submitted monthly sub-meter readings will appear here."
+                )
             }
         } else {
             items(submissions, key = { it.submissionId }) { sub ->
@@ -977,18 +974,12 @@ private fun RenterMeterSubmissionCard(
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = AccentBlue.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = billTypeLabel,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentBlue,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        AppStatusPill(
+                            text = billTypeLabel,
+                            backgroundColor = colors.advancePurpleBg,
+                            textColor = colors.accentBlue,
+                            borderColor = colors.advancePurpleBorder
+                        )
                     }
                     if (submission.billingPeriod.isNotBlank()) {
                         Text(
@@ -1004,18 +995,24 @@ private fun RenterMeterSubmissionCard(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = statusLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                AppStatusPill(
+                    text = statusLabel,
+                    backgroundColor = when (submission.status) {
+                        "APPROVED" -> colors.rentPaidBg
+                        "REJECTED" -> colors.rentDueBg
+                        else -> colors.powerAmberBg
+                    },
+                    textColor = when (submission.status) {
+                        "APPROVED" -> colors.rentPaidText
+                        "REJECTED" -> colors.rentDueText
+                        else -> colors.powerAmberText
+                    },
+                    borderColor = when (submission.status) {
+                        "APPROVED" -> colors.rentPaidBorder
+                        "REJECTED" -> colors.rentDueBorder
+                        else -> colors.powerAmberBorder
+                    }
+                )
             }
 
             Row(
@@ -1073,7 +1070,7 @@ private fun RenterMeterSubmissionCard(
                         TextButton(
                             onClick = onResubmit,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("renter_prefill_resubmit_btn_${submission.submissionId}")
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = AccentBlue)

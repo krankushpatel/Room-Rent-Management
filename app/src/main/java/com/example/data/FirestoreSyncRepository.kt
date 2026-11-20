@@ -10,23 +10,31 @@ import com.example.data.model.CloudUserRegistration
 import com.example.data.model.ExpenseEntity
 import com.example.data.model.JoinRequestItem
 import com.example.data.model.MeterSubmissionItem
+import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.OwnerPropertyPreview
 import com.example.data.model.PastRenterEntity
 import com.example.data.model.PaymentLogEntity
+import com.example.data.model.PropertyLocationData
+import com.example.data.model.PublicPropertyListing
+import com.example.data.model.RentAgreementDoc
 import com.example.data.model.RenterEntity
 import com.example.data.model.RenterJoinApplication
 import com.example.data.model.RenterLinkInfo
 import com.example.data.model.RenterPortalState
 import com.example.data.model.RoomEntity
+import com.example.data.model.TenantIssueItem
 import com.example.notifications.AndroidRentNotifier
 import com.example.notifications.NotificationEventEvaluator
 import com.example.notifications.NotificationStateStore
 import com.example.notifications.OwnerKycSnapshot
+import com.example.notifications.SystemNotificationHelper
 import com.example.util.FileCompressionUtils
+import com.example.util.PropertyLocationUtils
 import com.example.util.RenterKycSubmission
 import com.example.util.RenterKycUtils
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -34,8 +42,12 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +112,9 @@ class FirestoreSyncRepository(
     private var pastRenterListener: ListenerRegistration? = null
     private var joinRequestsListener: ListenerRegistration? = null
     private var meterSubmissionsListener: ListenerRegistration? = null
+    private var agreementsListener: ListenerRegistration? = null
+    private var issuesListener: ListenerRegistration? = null
+    private var noticesListener: ListenerRegistration? = null
 
     // Renter Portal Listeners
     private var renterLinkListener: ListenerRegistration? = null
@@ -110,6 +125,10 @@ class FirestoreSyncRepository(
     private var renterPortalBillsListener: ListenerRegistration? = null
     private var renterPortalPaymentsListener: ListenerRegistration? = null
     private var renterPortalSubmissionsListener: ListenerRegistration? = null
+    private var renterAgreementListener: ListenerRegistration? = null
+    private var renterIssuesListener: ListenerRegistration? = null
+    private var renterBroadcastNoticesListener: ListenerRegistration? = null
+    private var renterPersonalNoticesListener: ListenerRegistration? = null
 
     @Volatile
     private var currentUserId: String? = null
@@ -118,6 +137,16 @@ class FirestoreSyncRepository(
     private var currentRenterPortalUid: String? = null
     private var attachedLinkedOwnerUid: String? = null
     private var attachedLinkedRenterId: Int? = null
+
+    private var hasLoadedInitialOwnerIssues = false
+    private val knownOwnerIssueIds = mutableSetOf<String>()
+    private var hasLoadedInitialRenterIssues = false
+    private val knownRenterIssueStatuses = mutableMapOf<String, String>()
+    private var hasLoadedInitialBroadcastNotices = false
+    private var hasLoadedInitialPersonalNotices = false
+    private val knownRenterNoticeIds = mutableSetOf<String>()
+    private var latestBroadcastNotices: List<OwnerNoticeItem> = emptyList()
+    private var latestPersonalNotices: List<OwnerNoticeItem> = emptyList()
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
@@ -131,6 +160,15 @@ class FirestoreSyncRepository(
     private val _pendingMeterSubmissions = MutableStateFlow<List<MeterSubmissionItem>>(emptyList())
     val pendingMeterSubmissions: StateFlow<List<MeterSubmissionItem>> = _pendingMeterSubmissions.asStateFlow()
 
+    private val _ownerAgreements = MutableStateFlow<Map<Int, RentAgreementDoc>>(emptyMap())
+    val ownerAgreements: StateFlow<Map<Int, RentAgreementDoc>> = _ownerAgreements.asStateFlow()
+
+    private val _ownerIssues = MutableStateFlow<List<TenantIssueItem>>(emptyList())
+    val ownerIssues: StateFlow<List<TenantIssueItem>> = _ownerIssues.asStateFlow()
+
+    private val _ownerNotices = MutableStateFlow<List<OwnerNoticeItem>>(emptyList())
+    val ownerNotices: StateFlow<List<OwnerNoticeItem>> = _ownerNotices.asStateFlow()
+
     private val _renterPortalState = MutableStateFlow(RenterPortalState())
     val renterPortalState: StateFlow<RenterPortalState> = _renterPortalState.asStateFlow()
 
@@ -138,7 +176,9 @@ class FirestoreSyncRepository(
         userId: String,
         localOwnerName: String = "",
         localOwnerPhotoUrl: String = "",
-        onProfileSync: ((String, String) -> Unit)? = null
+        onProfileSync: ((String, String) -> Unit)? = null,
+        onLocationSync: ((PropertyLocationData) -> Unit)? = null,
+        onUpiSync: ((String) -> Unit)? = null
     ) {
         val firestoreDb = db ?: return
         if (currentUserId == userId && renterListener != null) return
@@ -152,7 +192,13 @@ class FirestoreSyncRepository(
             _isSyncing.value = true
             try {
                 // Step 1: Explicitly pull this specific user's cloud data to populate local database
-                pullAllDataFromCloud(userId, pruneRemoteDeletions = true, onProfileSync = onProfileSync)
+                pullAllDataFromCloud(
+                    userId = userId,
+                    pruneRemoteDeletions = true,
+                    onProfileSync = onProfileSync,
+                    onLocationSync = onLocationSync,
+                    onUpiSync = onUpiSync
+                )
                 hasCompletedInitialPull = true
                 refreshOwnerDailyUnbilledAlerts(userId)
 
@@ -165,13 +211,20 @@ class FirestoreSyncRepository(
             }
         }
 
-        // Listen for owner profile changes & sync across devices
+        // Listen for owner profile, persistent UPI ID & property location changes across devices
         userProfileListener = userDocRef.addSnapshotListener { snapshot, error ->
             if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
             val cloudOwnerName = snapshot.getString("ownerName")
             val cloudOwnerPhoto = snapshot.getString("ownerPhoto") ?: snapshot.getString("ownerPhotoUrl")
             if (!cloudOwnerName.isNullOrBlank()) {
                 onProfileSync?.invoke(cloudOwnerName, cloudOwnerPhoto ?: "")
+            }
+            val cloudUpi = snapshot.getString("upiId")?.trim().orEmpty()
+            if (cloudUpi.isNotBlank()) {
+                onUpiSync?.invoke(cloudUpi)
+            }
+            parsePropertyLocationFromDoc(snapshot)?.let { cloudLoc ->
+                onLocationSync?.invoke(cloudLoc)
             }
         }
 
@@ -408,6 +461,56 @@ class FirestoreSyncRepository(
                 context?.let { NotificationStateStore(it).saveOwnerPendingMeterRenterIds(userId, items.map { item -> item.renterId }.toSet()) }
                 notificationEvaluator?.evaluateOwnerMeterSubmissions(userId, items)
             }
+
+        // Live listener for Rent Agreements
+        agreementsListener = userDocRef.collection("agreements")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val map = LinkedHashMap<Int, RentAgreementDoc>()
+                snapshot.documents.forEach { doc ->
+                    parseRentAgreementFromDoc(doc, userId)?.let { ag ->
+                        map[ag.renterId] = ag
+                    }
+                }
+                _ownerAgreements.value = map
+            }
+
+        // Live listener for Tenant Issues / Maintenance Complaints (notifies Owner on new open issues)
+        hasLoadedInitialOwnerIssues = false
+        knownOwnerIssueIds.clear()
+        issuesListener = userDocRef.collection("issues")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { doc ->
+                    parseTenantIssueFromDoc(doc, userId)
+                }.sortedByDescending { it.createdAt }
+                _ownerIssues.value = parsed
+
+                if (!hasLoadedInitialOwnerIssues) {
+                    hasLoadedInitialOwnerIssues = true
+                    knownOwnerIssueIds.addAll(parsed.map { it.issueId })
+                } else {
+                    val ctx = context
+                    parsed.forEach { issue ->
+                        if (issue.issueId !in knownOwnerIssueIds) {
+                            knownOwnerIssueIds.add(issue.issueId)
+                            if (issue.isOpen && ctx != null) {
+                                SystemNotificationHelper.notifyOwnerNewIssue(ctx, issue)
+                            }
+                        }
+                    }
+                }
+            }
+
+        // Live listener for Owner Notices & Announcements
+        noticesListener = userDocRef.collection("notices")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { doc ->
+                    parseOwnerNoticeFromDoc(doc, userId)
+                }.sortedByDescending { it.createdAt }
+                _ownerNotices.value = parsed
+            }
     }
 
     private suspend fun refreshOwnerDailyUnbilledAlerts(ownerUid: String) {
@@ -448,7 +551,9 @@ class FirestoreSyncRepository(
     suspend fun pullAllDataFromCloud(
         userId: String,
         pruneRemoteDeletions: Boolean = false,
-        onProfileSync: ((String, String) -> Unit)? = null
+        onProfileSync: ((String, String) -> Unit)? = null,
+        onLocationSync: ((PropertyLocationData) -> Unit)? = null,
+        onUpiSync: ((String) -> Unit)? = null
     ): Result<Int> {
         val firestoreDb = db ?: return Result.failure(Exception("Firestore not initialized"))
         val targetUserDocRef = firestoreDb.collection("users").document(userId)
@@ -469,6 +574,25 @@ class FirestoreSyncRepository(
                 val cloudOwnerPhoto = profileDoc.getString("ownerPhoto") ?: profileDoc.getString("ownerPhotoUrl")
                 if (!cloudOwnerName.isNullOrBlank()) {
                     onProfileSync?.invoke(cloudOwnerName, cloudOwnerPhoto ?: "")
+                }
+                var cloudUpi = profileDoc.getString("upiId")?.trim().orEmpty()
+                if (cloudUpi.isBlank()) {
+                    val savedCode = profileDoc.getString("propertyCode")?.trim().orEmpty()
+                    if (savedCode.isNotBlank()) {
+                        try {
+                            val codeSnap = firestoreDb.collection("property_codes")
+                                .document(cleanPropertyCode(savedCode))
+                                .get()
+                                .await()
+                            cloudUpi = codeSnap.getString("upiId")?.trim().orEmpty()
+                        } catch (_: Exception) {}
+                    }
+                }
+                if (cloudUpi.isNotBlank()) {
+                    onUpiSync?.invoke(cloudUpi)
+                }
+                parsePropertyLocationFromDoc(profileDoc)?.let { cloudLoc ->
+                    onLocationSync?.invoke(cloudLoc)
                 }
             }
 
@@ -905,6 +1029,9 @@ class FirestoreSyncRepository(
         pastRenterListener?.remove()
         joinRequestsListener?.remove()
         meterSubmissionsListener?.remove()
+        agreementsListener?.remove()
+        issuesListener?.remove()
+        noticesListener?.remove()
         userProfileListener = null
         roomListener = null
         renterListener = null
@@ -914,8 +1041,16 @@ class FirestoreSyncRepository(
         pastRenterListener = null
         joinRequestsListener = null
         meterSubmissionsListener = null
+        agreementsListener = null
+        issuesListener = null
+        noticesListener = null
         _pendingJoinRequests.value = emptyList()
         _pendingMeterSubmissions.value = emptyList()
+        _ownerAgreements.value = emptyMap()
+        _ownerIssues.value = emptyList()
+        _ownerNotices.value = emptyList()
+        hasLoadedInitialOwnerIssues = false
+        knownOwnerIssueIds.clear()
         hasCompletedInitialPull = false
         currentUserId = null
     }
@@ -1147,6 +1282,357 @@ class FirestoreSyncRepository(
             ownerName = ownerName.takeIf { it.isNotBlank() },
             upiId = cleanUpi
         )
+    }
+
+    private fun parsePropertyLocationFromDoc(doc: DocumentSnapshot): PropertyLocationData? {
+        val hasAnyField = doc.contains("propertyLatitude") ||
+            doc.contains("propertyLongitude") ||
+            doc.contains("propertyAddress") ||
+            doc.contains("propertyLandmark") ||
+            doc.contains("propertyCity") ||
+            doc.contains("propertyPincode") ||
+            doc.contains("locationUpdatedAt") ||
+            doc.contains("propertyTitle") ||
+            doc.contains("isPubliclyListed")
+        if (!hasAnyField) return null
+
+        val lat = doc.getDouble("propertyLatitude")
+        val lng = doc.getDouble("propertyLongitude")
+        val validCoords = PropertyLocationUtils.isValidCoordinates(lat, lng)
+        val geohash = doc.getString("propertyGeohash").orEmpty().ifBlank {
+            if (validCoords) PropertyLocationUtils.encodeGeohash(lat!!, lng!!) else ""
+        }
+        val accuracy = doc.getDouble("propertyAccuracyMeters")?.toFloat()
+        return PropertyLocationData(
+            latitude = if (validCoords) lat else null,
+            longitude = if (validCoords) lng else null,
+            geohash = geohash,
+            accuracyMeters = if (validCoords) accuracy else null,
+            addressLine = doc.getString("propertyAddress").orEmpty(),
+            landmark = doc.getString("propertyLandmark").orEmpty(),
+            city = doc.getString("propertyCity").orEmpty(),
+            pincode = doc.getString("propertyPincode").orEmpty(),
+            updatedAt = doc.getLong("locationUpdatedAt") ?: 0L,
+            propertyTitle = doc.getString("propertyTitle").orEmpty(),
+            contactPhone = doc.getString("propertyContactPhone").orEmpty(),
+            isPubliclyListed = doc.getBoolean("isPubliclyListed") ?: false,
+            allowPublicContact = doc.getBoolean("allowPublicContact") ?: true
+        )
+    }
+
+    fun pushOwnerPropertyLocation(
+        location: PropertyLocationData,
+        targetUserId: String? = null,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val userId = targetUserId ?: currentUserId
+        val firestoreDb = db
+        if (userId.isNullOrBlank() || firestoreDb == null) {
+            onResult?.invoke(true, "Saved locally")
+            return
+        }
+
+        val now = if (location.updatedAt > 0L) location.updatedAt else System.currentTimeMillis()
+        val payload = hashMapOf<String, Any?>(
+            "propertyLatitude" to if (location.hasCoordinates) location.latitude else null,
+            "propertyLongitude" to if (location.hasCoordinates) location.longitude else null,
+            "propertyGeohash" to if (location.hasCoordinates) {
+                location.geohash.ifBlank { PropertyLocationUtils.encodeGeohash(location.latitude!!, location.longitude!!) }
+            } else "",
+            "propertyAccuracyMeters" to if (location.hasCoordinates) location.accuracyMeters?.toDouble() else null,
+            "propertyAddress" to location.addressLine.trim().take(300),
+            "propertyLandmark" to location.landmark.trim().take(150),
+            "propertyCity" to location.city.trim().take(100),
+            "propertyPincode" to location.pincode.filter { it.isDigit() }.take(6),
+            "locationUpdatedAt" to now,
+            "propertyTitle" to location.propertyTitle.trim().take(120),
+            "propertyContactPhone" to location.contactPhone.filter { it.isDigit() || it == '+' }.take(30),
+            "isPubliclyListed" to location.isPubliclyListed,
+            "allowPublicContact" to location.allowPublicContact,
+            "lastUpdated" to System.currentTimeMillis()
+        )
+
+        scope.launch {
+            try {
+                firestoreDb.collection("users").document(userId)
+                    .set(payload, SetOptions.merge())
+                    .await()
+                withContext(Dispatchers.Main) {
+                    onResult?.invoke(true, "Synced to cloud")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("FirestoreSync", "Property location cloud sync warning: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    onResult?.invoke(false, e.localizedMessage ?: "Cloud sync failed")
+                }
+            }
+        }
+    }
+
+    /**
+     * Publishes or removes `public_properties/{ownerUid}` for Phase 2 Nearby Vacant Room Search.
+     * Privacy-first:
+     * - Only exists in Firestore when `location.isPubliclyListed && location.isConfigured && vacantRooms.isNotEmpty()`.
+     * - Automatically deleted when the owner toggles OFF, clears location, or all rooms become occupied.
+     * - Never contains 8-digit propertyCode, UPI ID, tenant names, bills, or private owner email.
+     */
+    suspend fun syncPublicPropertyListing(
+        ownerUid: String,
+        ownerName: String,
+        location: PropertyLocationData,
+        rooms: List<RoomEntity>
+    ): Result<Boolean> {
+        val firestoreDb = db ?: return Result.success(false)
+        if (ownerUid.isBlank()) return Result.success(false)
+
+        val docRef = firestoreDb.collection("public_properties").document(ownerUid)
+        val vacantRooms = rooms.filter { !it.isOccupied }
+
+        if (!location.isPubliclyListed || !location.isConfigured || vacantRooms.isEmpty()) {
+            return try {
+                docRef.delete().await()
+                Result.success(false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("FirestoreSync", "Public listing cleanup warning: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+        val cleanPhone = if (location.allowPublicContact) {
+            location.contactPhone.filter { it.isDigit() || it == '+' }.take(30)
+        } else {
+            ""
+        }
+        val rentValues = vacantRooms.map { it.defaultMonthlyRent }.filter { it > 0.0 }
+        val minRent = rentValues.minOrNull() ?: 0.0
+        val maxRent = rentValues.maxOrNull() ?: minRent
+        val typicalUnitRate = vacantRooms.firstOrNull { it.electricityUnitRate > 0.0 }?.electricityUnitRate ?: 8.0
+        val cleanCity = location.city.trim().take(100)
+        val cleanGeohash = if (location.hasCoordinates) {
+            location.geohash.ifBlank { PropertyLocationUtils.encodeGeohash(location.latitude!!, location.longitude!!) }
+        } else {
+            ""
+        }
+
+        val payload = hashMapOf<String, Any?>(
+            "ownerUid" to ownerUid,
+            "propertyTitle" to location.propertyTitle.trim().take(120),
+            "ownerName" to ownerName.trim().ifBlank { "Property Owner" }.take(120),
+            "contactPhone" to cleanPhone,
+            "allowPublicContact" to (location.allowPublicContact && cleanPhone.filter { it.isDigit() }.length >= 10),
+            "latitude" to if (location.hasCoordinates) location.latitude else null,
+            "longitude" to if (location.hasCoordinates) location.longitude else null,
+            "geohash" to cleanGeohash.take(20),
+            "addressLine" to location.addressLine.trim().take(300),
+            "landmark" to location.landmark.trim().take(150),
+            "city" to cleanCity,
+            "cityLower" to cleanCity.lowercase(Locale.ENGLISH).take(100),
+            "pincode" to location.pincode.filter { it.isDigit() }.take(6),
+            "vacantRoomsCount" to vacantRooms.size.coerceIn(0, 500),
+            "totalRoomsCount" to rooms.size.coerceIn(0, 500),
+            "minRent" to minRent.coerceAtLeast(0.0),
+            "maxRent" to maxRent.coerceAtLeast(0.0),
+            "electricityUnitRate" to typicalUnitRate.coerceAtLeast(0.0),
+            "vacantRoomsSummary" to PublicPropertyListing.encodeVacantRoomsSummary(rooms),
+            "isPubliclyListed" to true,
+            "updatedAt" to System.currentTimeMillis()
+        )
+
+        return try {
+            docRef.set(payload).await()
+            Result.success(true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FirestoreSync", "Public property listing sync failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    private fun parsePublicPropertyListing(
+        doc: DocumentSnapshot,
+        userLat: Double? = null,
+        userLng: Double? = null
+    ): PublicPropertyListing? {
+        val ownerUid = doc.getString("ownerUid")?.ifBlank { null } ?: doc.id
+        val isListed = doc.getBoolean("isPubliclyListed") ?: false
+        val vacantCount = (doc.get("vacantRoomsCount") as? Number)?.toInt() ?: 0
+        if (!isListed || vacantCount <= 0) return null
+
+        val lat = (doc.get("latitude") as? Number)?.toDouble()
+        val lng = (doc.get("longitude") as? Number)?.toDouble()
+        val validCoords = PropertyLocationUtils.isValidCoordinates(lat, lng)
+        val distKm = if (validCoords && PropertyLocationUtils.isValidCoordinates(userLat, userLng)) {
+            PropertyLocationUtils.distanceKm(userLat!!, userLng!!, lat!!, lng!!)
+        } else {
+            null
+        }
+
+        return PublicPropertyListing(
+            ownerUid = ownerUid,
+            propertyTitle = doc.getString("propertyTitle").orEmpty(),
+            ownerName = doc.getString("ownerName").orEmpty(),
+            contactPhone = doc.getString("contactPhone").orEmpty(),
+            allowPublicContact = doc.getBoolean("allowPublicContact") ?: false,
+            latitude = if (validCoords) lat else null,
+            longitude = if (validCoords) lng else null,
+            geohash = doc.getString("geohash").orEmpty(),
+            addressLine = doc.getString("addressLine").orEmpty(),
+            landmark = doc.getString("landmark").orEmpty(),
+            city = doc.getString("city").orEmpty(),
+            cityLower = doc.getString("cityLower").orEmpty(),
+            pincode = doc.getString("pincode").orEmpty(),
+            vacantRoomsCount = vacantCount,
+            totalRoomsCount = (doc.get("totalRoomsCount") as? Number)?.toInt() ?: vacantCount,
+            minRent = (doc.get("minRent") as? Number)?.toDouble() ?: 0.0,
+            maxRent = (doc.get("maxRent") as? Number)?.toDouble() ?: 0.0,
+            electricityUnitRate = (doc.get("electricityUnitRate") as? Number)?.toDouble() ?: 8.0,
+            vacantRoomsSummary = doc.getString("vacantRoomsSummary").orEmpty(),
+            isPubliclyListed = true,
+            updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L,
+            distanceKm = distKm
+        )
+    }
+
+    /**
+     * Searches `public_properties` using zero-composite-index Firestore queries:
+     * 1. Live GPS mode: 9-cell Geohash prefix range queries + exact Haversine radius filter & nearest-first ranking.
+     * 2. Text mode (City / Pincode / Area): exact `pincode` or `cityLower` prefix query + fallback area substring match.
+     * 3. Browse All mode: fetches recent public listings with vacant rooms.
+     */
+    suspend fun searchNearbyPublicProperties(
+        userLat: Double? = null,
+        userLng: Double? = null,
+        radiusKm: Double = 10.0,
+        queryText: String = "",
+        maxResults: Long = 60L
+    ): Result<List<PublicPropertyListing>> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        val signedInUid = AuthManager.getInstance().currentUserState.value?.takeIf { !it.isGuest }?.uid
+        if (signedInUid.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Google Sign-In required to search nearby rooms"))
+        }
+
+        val collection = firestoreDb.collection("public_properties")
+        val cleanQuery = queryText.trim()
+        val hasGps = PropertyLocationUtils.isValidCoordinates(userLat, userLng)
+
+        return try {
+            val collectedByUid = LinkedHashMap<String, PublicPropertyListing>()
+
+            if (cleanQuery.isNotBlank()) {
+                val digitsOnly = cleanQuery.filter { it.isDigit() }
+                val lowerQuery = cleanQuery.lowercase(Locale.ENGLISH)
+
+                // Strategy A: 6-digit exact pincode lookup
+                if (digitsOnly.length == 6 && cleanQuery.all { it.isDigit() || it.isWhitespace() }) {
+                    val snap = collection
+                        .whereEqualTo("pincode", digitsOnly)
+                        .limit(maxResults)
+                        .get()
+                        .await()
+                    snap.documents.forEach { doc ->
+                        parsePublicPropertyListing(doc, userLat, userLng)?.let {
+                            collectedByUid[it.ownerUid] = it
+                        }
+                    }
+                } else {
+                    // Strategy B: cityLower prefix query (single-field index)
+                    val citySnap = collection
+                        .orderBy("cityLower")
+                        .startAt(lowerQuery)
+                        .endAt("$lowerQuery\uf8ff")
+                        .limit(maxResults)
+                        .get()
+                        .await()
+                    citySnap.documents.forEach { doc ->
+                        parsePublicPropertyListing(doc, userLat, userLng)?.let {
+                            collectedByUid[it.ownerUid] = it
+                        }
+                    }
+
+                    // Strategy C: If query is a landmark/colony/property name (not just city prefix), scan recent listings
+                    if (collectedByUid.size < 10) {
+                        val recentSnap = collection
+                            .limit(100)
+                            .get()
+                            .await()
+                        recentSnap.documents.forEach { doc ->
+                            val item = parsePublicPropertyListing(doc, userLat, userLng) ?: return@forEach
+                            val haystack = listOf(
+                                item.propertyTitle,
+                                item.ownerName,
+                                item.addressLine,
+                                item.landmark,
+                                item.city,
+                                item.pincode
+                            ).joinToString(" ").lowercase(Locale.ENGLISH)
+                            if (haystack.contains(lowerQuery)) {
+                                collectedByUid[item.ownerUid] = item
+                            }
+                        }
+                    }
+                }
+            } else if (hasGps && radiusKm > 0.0) {
+                val prefixes = PropertyLocationUtils.geohashQueryPrefixes(userLat!!, userLng!!, radiusKm)
+                val snapshots = coroutineScope {
+                    prefixes.map { prefix ->
+                        async {
+                            try {
+                                collection
+                                    .orderBy("geohash")
+                                    .startAt(prefix)
+                                    .endAt("$prefix\uf8ff")
+                                    .limit(40)
+                                    .get()
+                                    .await()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll()
+                }
+                snapshots.filterNotNull().forEach { snap ->
+                    snap.documents.forEach { doc ->
+                        val item = parsePublicPropertyListing(doc, userLat, userLng) ?: return@forEach
+                        val dist = item.distanceKm
+                        if (dist != null && dist <= radiusKm) {
+                            collectedByUid[item.ownerUid] = item
+                        }
+                    }
+                }
+            } else {
+                // Browse all available public listings
+                val snap = collection
+                    .limit(maxResults)
+                    .get()
+                    .await()
+                snap.documents.forEach { doc ->
+                    parsePublicPropertyListing(doc, userLat, userLng)?.let {
+                        collectedByUid[it.ownerUid] = it
+                    }
+                }
+            }
+
+            val sorted = collectedByUid.values.sortedWith(
+                compareBy<PublicPropertyListing>(
+                    { it.distanceKm ?: Double.MAX_VALUE },
+                    { -it.updatedAt }
+                )
+            )
+            Result.success(sorted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("FirestoreSync", "Nearby public properties search error: ${e.message}")
+            Result.failure(e)
+        }
     }
 
     /**
@@ -1511,7 +1997,10 @@ class FirestoreSyncRepository(
             "expenses",
             "past_renters",
             "join_requests",
-            "meter_submissions"
+            "meter_submissions",
+            "agreements",
+            "issues",
+            "notices"
         )
 
         for (col in subCollections) {
@@ -1547,6 +2036,13 @@ class FirestoreSyncRepository(
             }
         } catch (e: Exception) {
             Log.w("FirestoreSync", "Failed cleaning property_codes: ${e.message}")
+        }
+
+        // Delete public discovery listing if present
+        try {
+            firestoreDb.collection("public_properties").document(userId).delete().await()
+        } catch (e: Exception) {
+            Log.w("FirestoreSync", "Failed deleting public_properties doc: ${e.message}")
         }
 
         // Clean up linked tenant pointers referencing this owner
@@ -1972,6 +2468,9 @@ class FirestoreSyncRepository(
                         bills = emptyList(),
                         payments = emptyList(),
                         myMeterSubmissions = emptyList(),
+                        rentAgreement = null,
+                        myIssues = emptyList(),
+                        notices = emptyList(),
                         errorMessage = null
                     )
                 }
@@ -2109,6 +2608,98 @@ class FirestoreSyncRepository(
                 notificationEvaluator?.evaluateRenterMeterSubmissions(renterUid, parsedSubs)
                 refreshRenterSnapshotAndDailyAlerts(renterUid)
             }
+
+        // Rent Agreement listener (strictly single doc for this renterId)
+        renterAgreementListener = ownerDocRef.collection("agreements").document(renterId.toString())
+            .addSnapshotListener { doc, error ->
+                if (error != null) return@addSnapshotListener
+                val parsed = if (doc != null && doc.exists()) parseRentAgreementFromDoc(doc, ownerUid) else null
+                _renterPortalState.value = _renterPortalState.value.copy(rentAgreement = parsed)
+            }
+
+        // Tenant Issues listener (strictly scoped to renterUid — single-field index)
+        hasLoadedInitialRenterIssues = false
+        knownRenterIssueStatuses.clear()
+        renterIssuesListener = ownerDocRef.collection("issues")
+            .whereEqualTo("renterUid", renterUid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { doc ->
+                    parseTenantIssueFromDoc(doc, ownerUid)
+                }.sortedByDescending { it.createdAt }
+                _renterPortalState.value = _renterPortalState.value.copy(myIssues = parsed)
+
+                if (!hasLoadedInitialRenterIssues) {
+                    hasLoadedInitialRenterIssues = true
+                    parsed.forEach { knownRenterIssueStatuses[it.issueId] = it.status }
+                } else {
+                    val ctx = context
+                    parsed.forEach { issue ->
+                        val prevStatus = knownRenterIssueStatuses[issue.issueId]
+                        if (prevStatus != null && prevStatus != issue.status && ctx != null) {
+                            SystemNotificationHelper.notifyRenterIssueUpdated(ctx, issue)
+                        }
+                        knownRenterIssueStatuses[issue.issueId] = issue.status
+                    }
+                }
+            }
+
+        // Owner Notices listeners: 2 zero-composite-index queries (ALL broadcast + PERSONAL for this renterId)
+        hasLoadedInitialBroadcastNotices = false
+        hasLoadedInitialPersonalNotices = false
+        knownRenterNoticeIds.clear()
+        latestBroadcastNotices = emptyList()
+        latestPersonalNotices = emptyList()
+
+        renterBroadcastNoticesListener = ownerDocRef.collection("notices")
+            .whereEqualTo("targetType", "ALL")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { parseOwnerNoticeFromDoc(it, ownerUid) }
+                latestBroadcastNotices = parsed
+                mergeAndNotifyRenterNotices(isBroadcastSource = true)
+            }
+
+        renterPersonalNoticesListener = ownerDocRef.collection("notices")
+            .whereEqualTo("targetRenterId", renterId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val parsed = snapshot.documents.mapNotNull { parseOwnerNoticeFromDoc(it, ownerUid) }
+                latestPersonalNotices = parsed
+                mergeAndNotifyRenterNotices(isBroadcastSource = false)
+            }
+    }
+
+    private fun mergeAndNotifyRenterNotices(isBroadcastSource: Boolean) {
+        val merged = (latestBroadcastNotices + latestPersonalNotices)
+            .associateBy { it.noticeId }
+            .values
+            .sortedByDescending { it.createdAt }
+        _renterPortalState.value = _renterPortalState.value.copy(notices = merged)
+
+        val wasInitial = if (isBroadcastSource) {
+            val first = !hasLoadedInitialBroadcastNotices
+            hasLoadedInitialBroadcastNotices = true
+            first
+        } else {
+            val first = !hasLoadedInitialPersonalNotices
+            hasLoadedInitialPersonalNotices = true
+            first
+        }
+
+        if (wasInitial) {
+            knownRenterNoticeIds.addAll(merged.map { it.noticeId })
+        } else {
+            val ctx = context
+            merged.forEach { notice ->
+                if (notice.noticeId !in knownRenterNoticeIds) {
+                    knownRenterNoticeIds.add(notice.noticeId)
+                    if (ctx != null) {
+                        SystemNotificationHelper.notifyRenterNewNotice(ctx, notice)
+                    }
+                }
+            }
+        }
     }
 
     private fun refreshRenterSnapshotAndDailyAlerts(renterUid: String) {
@@ -2136,11 +2727,26 @@ class FirestoreSyncRepository(
         renterPortalBillsListener?.remove()
         renterPortalPaymentsListener?.remove()
         renterPortalSubmissionsListener?.remove()
+        renterAgreementListener?.remove()
+        renterIssuesListener?.remove()
+        renterBroadcastNoticesListener?.remove()
+        renterPersonalNoticesListener?.remove()
         renterLinkedOwnerProfileListener = null
         renterLinkedRenterDocListener = null
         renterPortalBillsListener = null
         renterPortalPaymentsListener = null
         renterPortalSubmissionsListener = null
+        renterAgreementListener = null
+        renterIssuesListener = null
+        renterBroadcastNoticesListener = null
+        renterPersonalNoticesListener = null
+        hasLoadedInitialRenterIssues = false
+        knownRenterIssueStatuses.clear()
+        hasLoadedInitialBroadcastNotices = false
+        hasLoadedInitialPersonalNotices = false
+        knownRenterNoticeIds.clear()
+        latestBroadcastNotices = emptyList()
+        latestPersonalNotices = emptyList()
         attachedLinkedOwnerUid = null
         attachedLinkedRenterId = null
     }
@@ -3222,6 +3828,395 @@ class FirestoreSyncRepository(
         return db?.collection("users")?.document(userId)
             ?.collection("past_renters")?.document(pastRenter.id.toString())
             ?.set(map, SetOptions.merge())
+    }
+
+    // ==================== RENT AGREEMENTS, TENANT ISSUES & OWNER NOTICES ====================
+
+    private fun parseRentAgreementFromDoc(doc: DocumentSnapshot, ownerUid: String): RentAgreementDoc? {
+        val renterId = (doc.get("renterId") as? Number)?.toInt() ?: doc.id.toIntOrNull() ?: return null
+        if (renterId <= 0) return null
+        return RentAgreementDoc(
+            renterId = renterId,
+            ownerUid = doc.getString("ownerUid")?.ifBlank { null } ?: ownerUid,
+            renterName = doc.getString("renterName").orEmpty(),
+            roomNumber = doc.getString("roomNumber").orEmpty(),
+            fileName = doc.getString("fileName")?.ifBlank { null } ?: "Rent_Agreement.pdf",
+            mimeType = doc.getString("mimeType")?.ifBlank { null } ?: "application/pdf",
+            pageCount = (doc.get("pageCount") as? Number)?.toInt() ?: 1,
+            fileSizeBytes = (doc.get("fileSizeBytes") as? Number)?.toLong() ?: 0L,
+            pdfBase64 = doc.getString("pdfBase64").orEmpty(),
+            driveFileId = doc.getString("driveFileId").orEmpty(),
+            driveWebViewLink = doc.getString("driveWebViewLink").orEmpty(),
+            startDate = doc.getString("startDate").orEmpty(),
+            endDate = doc.getString("endDate").orEmpty(),
+            endDateMs = (doc.get("endDateMs") as? Number)?.toLong() ?: 0L,
+            noticePeriod = doc.getString("noticePeriod").orEmpty(),
+            notes = doc.getString("notes").orEmpty(),
+            uploadedAt = (doc.get("uploadedAt") as? Number)?.toLong() ?: 0L,
+            updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L,
+            renterAcknowledged = doc.getBoolean("renterAcknowledged") ?: false,
+            acknowledgedAt = (doc.get("acknowledgedAt") as? Number)?.toLong() ?: 0L
+        )
+    }
+
+    suspend fun saveRentAgreement(ownerUid: String, agreement: RentAgreementDoc): Result<RentAgreementDoc> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || agreement.renterId <= 0) {
+            return Result.failure(IllegalArgumentException("Invalid owner or renter ID"))
+        }
+        val now = System.currentTimeMillis()
+        val uploadedAt = if (agreement.uploadedAt > 0L) agreement.uploadedAt else now
+        val payload = hashMapOf<String, Any>(
+            "renterId" to agreement.renterId,
+            "ownerUid" to ownerUid,
+            "renterName" to agreement.renterName.trim().take(120),
+            "roomNumber" to agreement.roomNumber.trim().take(40),
+            "fileName" to agreement.fileName.trim().take(120).ifBlank { "Rent_Agreement.pdf" },
+            "mimeType" to "application/pdf",
+            "pageCount" to agreement.pageCount.coerceIn(1, 50),
+            "fileSizeBytes" to agreement.fileSizeBytes.coerceAtLeast(0L),
+            "pdfBase64" to agreement.pdfBase64,
+            "driveFileId" to agreement.driveFileId.trim().take(200),
+            "driveWebViewLink" to agreement.driveWebViewLink.trim().take(500),
+            "startDate" to agreement.startDate.trim().take(40),
+            "endDate" to agreement.endDate.trim().take(40),
+            "endDateMs" to agreement.endDateMs.coerceAtLeast(0L),
+            "noticePeriod" to agreement.noticePeriod.trim().take(60),
+            "notes" to agreement.notes.trim().take(500),
+            "uploadedAt" to uploadedAt,
+            "updatedAt" to now,
+            "renterAcknowledged" to agreement.renterAcknowledged,
+            "acknowledgedAt" to agreement.acknowledgedAt.coerceAtLeast(0L)
+        )
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("agreements").document(agreement.renterId.toString())
+                .set(payload)
+                .await()
+            val saved = agreement.copy(ownerUid = ownerUid, uploadedAt = uploadedAt, updatedAt = now)
+            Result.success(saved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "saveRentAgreement failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRentAgreement(ownerUid: String, renterId: Int): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || renterId <= 0) {
+            return Result.failure(IllegalArgumentException("Invalid owner or renter ID"))
+        }
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("agreements").document(renterId.toString())
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "deleteRentAgreement failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acknowledgeRentAgreement(ownerUid: String, renterId: Int): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || renterId <= 0) {
+            return Result.failure(IllegalArgumentException("Invalid agreement reference"))
+        }
+        val now = System.currentTimeMillis()
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("agreements").document(renterId.toString())
+                .update(
+                    mapOf(
+                        "renterAcknowledged" to true,
+                        "acknowledgedAt" to now
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "acknowledgeRentAgreement failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseTenantIssueFromDoc(doc: DocumentSnapshot, ownerUid: String): TenantIssueItem? {
+        val id = doc.getString("issueId")?.ifBlank { null } ?: doc.id
+        val title = doc.getString("title").orEmpty()
+        val desc = doc.getString("description").orEmpty()
+        if (title.isBlank() && desc.isBlank()) return null
+        return TenantIssueItem(
+            issueId = id,
+            ownerUid = doc.getString("ownerUid")?.ifBlank { null } ?: ownerUid,
+            renterUid = doc.getString("renterUid").orEmpty(),
+            renterId = (doc.get("renterId") as? Number)?.toInt() ?: 0,
+            renterName = doc.getString("renterName").orEmpty(),
+            roomNumber = doc.getString("roomNumber").orEmpty(),
+            category = doc.getString("category")?.ifBlank { null } ?: "OTHER",
+            urgency = doc.getString("urgency")?.ifBlank { null } ?: "NORMAL",
+            title = title,
+            description = desc,
+            photoBase64 = doc.getString("photoBase64").orEmpty(),
+            status = doc.getString("status")?.ifBlank { null } ?: "OPEN",
+            ownerReply = doc.getString("ownerReply").orEmpty(),
+            createdAt = (doc.get("createdAt") as? Number)?.toLong() ?: 0L,
+            updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L,
+            resolvedAt = (doc.get("resolvedAt") as? Number)?.toLong()
+        )
+    }
+
+    suspend fun submitTenantIssue(
+        ownerUid: String,
+        renterUid: String,
+        renterId: Int,
+        renterName: String,
+        roomNumber: String,
+        category: String,
+        urgency: String,
+        title: String,
+        description: String,
+        photoUri: String?
+    ): Result<TenantIssueItem> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || renterUid.isBlank() || renterId <= 0) {
+            return Result.failure(IllegalArgumentException("Active property link required"))
+        }
+        val cleanTitle = title.trim().take(120)
+        val cleanDesc = description.trim().take(1000)
+        if (cleanTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter an issue title"))
+        }
+        val encodedPhoto = if (!photoUri.isNullOrBlank()) {
+            safeCompactEncode(photoUri, maxDimension = 960, targetSizeBytes = 120 * 1024).orEmpty()
+        } else {
+            ""
+        }
+        val now = System.currentTimeMillis()
+        val issueId = "iss_${renterId}_$now"
+        val cleanCategory = category.uppercase(Locale.ENGLISH).takeIf {
+            it in setOf("WATER", "ELECTRICITY", "PLUMBING", "WIFI", "CLEANING", "REPAIRS", "OTHER")
+        } ?: "OTHER"
+        val cleanUrgency = if (urgency.equals("URGENT", ignoreCase = true)) "URGENT" else "NORMAL"
+
+        val payload = hashMapOf<String, Any?>(
+            "issueId" to issueId,
+            "ownerUid" to ownerUid,
+            "renterUid" to renterUid,
+            "renterId" to renterId,
+            "renterName" to renterName.trim().take(120),
+            "roomNumber" to roomNumber.trim().take(40),
+            "category" to cleanCategory,
+            "urgency" to cleanUrgency,
+            "title" to cleanTitle,
+            "description" to cleanDesc,
+            "photoBase64" to encodedPhoto,
+            "status" to "OPEN",
+            "ownerReply" to "",
+            "createdAt" to now,
+            "updatedAt" to now,
+            "resolvedAt" to null
+        )
+
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("issues").document(issueId)
+                .set(payload)
+                .await()
+            Result.success(
+                TenantIssueItem(
+                    issueId = issueId,
+                    ownerUid = ownerUid,
+                    renterUid = renterUid,
+                    renterId = renterId,
+                    renterName = renterName.trim().take(120),
+                    roomNumber = roomNumber.trim().take(40),
+                    category = cleanCategory,
+                    urgency = cleanUrgency,
+                    title = cleanTitle,
+                    description = cleanDesc,
+                    photoBase64 = encodedPhoto,
+                    status = "OPEN",
+                    ownerReply = "",
+                    createdAt = now,
+                    updatedAt = now,
+                    resolvedAt = null
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "submitTenantIssue failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTenantIssue(
+        ownerUid: String,
+        issueId: String,
+        newStatus: String,
+        ownerReply: String
+    ): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || issueId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid issue reference"))
+        }
+        val cleanStatus = newStatus.uppercase(Locale.ENGLISH).takeIf {
+            it in setOf("OPEN", "IN_PROGRESS", "RESOLVED")
+        } ?: "IN_PROGRESS"
+        val now = System.currentTimeMillis()
+        val updates = hashMapOf<String, Any?>(
+            "status" to cleanStatus,
+            "ownerReply" to ownerReply.trim().take(600),
+            "updatedAt" to now,
+            "resolvedAt" to if (cleanStatus == "RESOLVED") now else null
+        )
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("issues").document(issueId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "updateTenantIssue failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTenantIssue(ownerUid: String, issueId: String): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || issueId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid issue reference"))
+        }
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("issues").document(issueId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "deleteTenantIssue failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseOwnerNoticeFromDoc(doc: DocumentSnapshot, ownerUid: String): OwnerNoticeItem? {
+        val id = doc.getString("noticeId")?.ifBlank { null } ?: doc.id
+        val title = doc.getString("title").orEmpty()
+        val msg = doc.getString("message").orEmpty()
+        if (title.isBlank() && msg.isBlank()) return null
+        return OwnerNoticeItem(
+            noticeId = id,
+            ownerUid = doc.getString("ownerUid")?.ifBlank { null } ?: ownerUid,
+            ownerName = doc.getString("ownerName").orEmpty(),
+            title = title,
+            message = msg,
+            priority = doc.getString("priority")?.ifBlank { null } ?: "GENERAL",
+            targetType = doc.getString("targetType")?.ifBlank { null } ?: "ALL",
+            targetRenterId = (doc.get("targetRenterId") as? Number)?.toInt(),
+            targetRenterName = doc.getString("targetRenterName").orEmpty(),
+            targetRoomNumber = doc.getString("targetRoomNumber").orEmpty(),
+            createdAt = (doc.get("createdAt") as? Number)?.toLong() ?: 0L
+        )
+    }
+
+    suspend fun sendOwnerNotice(
+        ownerUid: String,
+        ownerName: String,
+        title: String,
+        message: String,
+        priority: String,
+        targetType: String,
+        targetRenterId: Int?,
+        targetRenterName: String = "",
+        targetRoomNumber: String = ""
+    ): Result<OwnerNoticeItem> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Owner account required"))
+        }
+        val cleanTitle = title.trim().take(120)
+        val cleanMessage = message.trim().take(1500)
+        if (cleanTitle.isBlank() || cleanMessage.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter notice title and message"))
+        }
+        val cleanPriority = priority.uppercase(Locale.ENGLISH).takeIf {
+            it in setOf("GENERAL", "IMPORTANT", "URGENT")
+        } ?: "GENERAL"
+        val isPersonal = targetType.equals("PERSONAL", ignoreCase = true) && (targetRenterId ?: 0) > 0
+        val cleanTargetType = if (isPersonal) "PERSONAL" else "ALL"
+        val now = System.currentTimeMillis()
+        val noticeId = "ntc_$now"
+
+        val payload = hashMapOf<String, Any?>(
+            "noticeId" to noticeId,
+            "ownerUid" to ownerUid,
+            "ownerName" to ownerName.trim().take(120),
+            "title" to cleanTitle,
+            "message" to cleanMessage,
+            "priority" to cleanPriority,
+            "targetType" to cleanTargetType,
+            "targetRenterId" to if (isPersonal) targetRenterId else null,
+            "targetRenterName" to if (isPersonal) targetRenterName.trim().take(120) else "",
+            "targetRoomNumber" to if (isPersonal) targetRoomNumber.trim().take(40) else "",
+            "createdAt" to now
+        )
+
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("notices").document(noticeId)
+                .set(payload)
+                .await()
+            Result.success(
+                OwnerNoticeItem(
+                    noticeId = noticeId,
+                    ownerUid = ownerUid,
+                    ownerName = ownerName.trim().take(120),
+                    title = cleanTitle,
+                    message = cleanMessage,
+                    priority = cleanPriority,
+                    targetType = cleanTargetType,
+                    targetRenterId = if (isPersonal) targetRenterId else null,
+                    targetRenterName = if (isPersonal) targetRenterName.trim().take(120) else "",
+                    targetRoomNumber = if (isPersonal) targetRoomNumber.trim().take(40) else "",
+                    createdAt = now
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "sendOwnerNotice failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnerNotice(ownerUid: String, noticeId: String): Result<Unit> {
+        val firestoreDb = db ?: return Result.failure(IllegalStateException("Cloud database unavailable"))
+        if (ownerUid.isBlank() || noticeId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid notice reference"))
+        }
+        return try {
+            firestoreDb.collection("users").document(ownerUid)
+                .collection("notices").document(noticeId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "deleteOwnerNotice failed: ${e.message}", e)
+            Result.failure(e)
+        }
     }
 
     companion object {

@@ -1,0 +1,682 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== CORE HELPERS ====================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function renterLinkPath(uid) {
+      return /databases/$(database)/documents/renter_links/$(uid);
+    }
+
+    function hasRenterLink() {
+      return isSignedIn() && exists(renterLinkPath(request.auth.uid));
+    }
+
+    function renterLink() {
+      return get(renterLinkPath(request.auth.uid)).data;
+    }
+
+    function isLinkedDocToOwner(linkData, ownerUid) {
+      return linkData.ownerUid == ownerUid &&
+             (linkData.status == 'ACTIVE' || linkData.status == 'VACATED');
+    }
+
+    function isActiveLinkDocStr(linkData, ownerUid, renterIdStr) {
+      return linkData.ownerUid == ownerUid &&
+             linkData.status == 'ACTIVE' &&
+             string(linkData.renterId) == renterIdStr;
+    }
+
+    function isActiveLinkDocId(linkData, ownerUid, renterIdInt) {
+      return linkData.ownerUid == ownerUid &&
+             linkData.status == 'ACTIVE' &&
+             linkData.renterId == renterIdInt;
+    }
+
+    function isLinkedToOwner(ownerUid) {
+      return hasRenterLink() && isLinkedDocToOwner(renterLink(), ownerUid);
+    }
+
+    function isActiveLinkedRenter(ownerUid, renterIdStr) {
+      return hasRenterLink() && isActiveLinkDocStr(renterLink(), ownerUid, renterIdStr);
+    }
+
+    function isActiveLinkedRenterId(ownerUid, renterIdInt) {
+      return hasRenterLink() && isActiveLinkDocId(renterLink(), ownerUid, renterIdInt);
+    }
+
+    function isOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptNum(val) {
+      return val == null || val is number;
+    }
+
+    function isOptBool(val) {
+      return val == null || val is bool;
+    }
+
+    function optStr(data, key, maxLen) {
+      return isOptStr(data.get(key, null), maxLen);
+    }
+
+    function optNum(data, key) {
+      return isOptNum(data.get(key, null));
+    }
+
+    function optBool(data, key) {
+      return isOptBool(data.get(key, null));
+    }
+
+    // ==================== VALIDATION HELPERS ====================
+
+    function isValidUserProfile(data) {
+      return data.keys().hasOnly([
+               'role', 'language', 'email', 'ownerName', 'ownerPhoto', 'ownerPhotoUrl',
+               'ownerPhone', 'propertyCode', 'upiId', 'renterName', 'renterPhone',
+               'renterPhoto', 'activeJoinRequestId', 'activeJoinRequestOwnerUid',
+               'registeredAt', 'lastUpdated',
+               'propertyLatitude', 'propertyLongitude', 'propertyGeohash',
+               'propertyAccuracyMeters', 'propertyAddress', 'propertyLandmark',
+               'propertyCity', 'propertyPincode', 'locationUpdatedAt',
+               'propertyTitle', 'propertyContactPhone', 'isPubliclyListed', 'allowPublicContact'
+             ]) &&
+             optStr(data, 'role', 20) &&
+             (!('role' in data) || data.role == null || data.role in ['OWNER', 'RENTER']) &&
+             optStr(data, 'language', 10) &&
+             optStr(data, 'email', 200) &&
+             optStr(data, 'ownerName', 120) &&
+             optStr(data, 'ownerPhoto', 900000) &&
+             optStr(data, 'ownerPhotoUrl', 900000) &&
+             optStr(data, 'ownerPhone', 30) &&
+             optStr(data, 'propertyCode', 24) &&
+             optStr(data, 'upiId', 120) &&
+             optStr(data, 'renterName', 120) &&
+             optStr(data, 'renterPhone', 30) &&
+             optStr(data, 'renterPhoto', 900000) &&
+             optStr(data, 'activeJoinRequestId', 128) &&
+             optStr(data, 'activeJoinRequestOwnerUid', 128) &&
+             optNum(data, 'registeredAt') &&
+             optNum(data, 'lastUpdated') &&
+             optNum(data, 'propertyLatitude') &&
+             (!('propertyLatitude' in data) || data.propertyLatitude == null || (data.propertyLatitude >= -90 && data.propertyLatitude <= 90)) &&
+             optNum(data, 'propertyLongitude') &&
+             (!('propertyLongitude' in data) || data.propertyLongitude == null || (data.propertyLongitude >= -180 && data.propertyLongitude <= 180)) &&
+             optStr(data, 'propertyGeohash', 20) &&
+             optNum(data, 'propertyAccuracyMeters') &&
+             optStr(data, 'propertyAddress', 300) &&
+             optStr(data, 'propertyLandmark', 150) &&
+             optStr(data, 'propertyCity', 100) &&
+             optStr(data, 'propertyPincode', 16) &&
+             optNum(data, 'locationUpdatedAt')&& optStr(data, 'propertyTitle', 120)&& 
+             optStr(data, 'propertyContactPhone', 30) && 
+             optBool(data, 'isPubliclyListed') && 
+             optBool(data, 'allowPublicContact');
+    }
+
+    function isValidPropertyCode(data) {
+      return data.keys().hasAll(['ownerUid', 'propertyCode', 'active']) &&
+             data.keys().hasOnly([
+               'ownerUid', 'releasedByUid', 'propertyCode', 'active',
+               'ownerName', 'upiId', 'ownerPhone', 'updatedAt', 'deactivatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() <= 128 &&
+             data.propertyCode is string && data.propertyCode.size() >= 4 && data.propertyCode.size() <= 24 &&
+             data.active is bool &&
+             optStr(data, 'releasedByUid', 128) &&
+             optStr(data, 'ownerName', 120) &&
+             optStr(data, 'upiId', 120) &&
+             optStr(data, 'ownerPhone', 30) &&
+             optNum(data, 'updatedAt') &&
+             optNum(data, 'deactivatedAt');
+    }
+
+    function isValidRenterLink(data) {
+      return data.keys().hasAll(['renterUid', 'ownerUid', 'renterId', 'status']) &&
+             data.keys().hasOnly([
+               'renterUid', 'renterEmail', 'renterName', 'ownerUid', 'ownerName',
+               'renterId', 'roomNumber', 'status', 'linkedAt', 'updatedAt'
+             ]) &&
+             data.renterUid is string && data.renterUid.size() >= 1 && data.renterUid.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.renterId is int && data.renterId > 0 &&
+             data.status in ['ACTIVE', 'VACATED', 'UNLINKED'] &&
+             optStr(data, 'renterEmail', 200) &&
+             optStr(data, 'renterName', 120) &&
+             optStr(data, 'ownerName', 120) &&
+             optStr(data, 'roomNumber', 40) &&
+             optNum(data, 'linkedAt') &&
+             optNum(data, 'updatedAt');
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['id', 'roomNumber']) &&
+             data.keys().hasOnly([
+               'id', 'roomNumber', 'floor', 'defaultMonthlyRent',
+               'defaultWaterBill', 'electricityUnitRate', 'isOccupied'
+             ]) &&
+             data.id is number &&
+             data.roomNumber is string && data.roomNumber.size() <= 40 &&
+             optStr(data, 'floor', 60) &&
+             optNum(data, 'defaultMonthlyRent') &&
+             optNum(data, 'defaultWaterBill') &&
+             optNum(data, 'electricityUnitRate') &&
+             optBool(data, 'isOccupied');
+    }
+
+    function isValidRenterKycFields(data) {
+      return data.fullName is string && data.fullName.size() <= 120 &&
+             data.mobileNumber is string && data.mobileNumber.size() <= 30 &&
+             optStr(data, 'emergencyContact', 30) &&
+             optStr(data, 'photoUri', 900000) &&
+             optStr(data, 'tenantCategory', 40) &&
+             optStr(data, 'familyAadharNumber', 30) &&
+             optStr(data, 'familyAadharPhotoUri', 900000) &&
+             optStr(data, 'familyAadharBackPhotoUri', 900000) &&
+             optStr(data, 'villageStreet', 200) &&
+             optStr(data, 'postOffice', 100) &&
+             optStr(data, 'policeStation', 100) &&
+             optStr(data, 'district', 100) &&
+             optStr(data, 'stateName', 100) &&
+             optStr(data, 'pincode', 20) &&
+             optStr(data, 'roommatesInfo', 2000) &&
+             optNum(data, 'totalFamilyMembers') &&
+             optNum(data, 'kycUpdatedAt');
+    }
+
+    function isValidRenter(data) {
+      return data.keys().hasAll(['id', 'fullName', 'mobileNumber', 'roomNumber', 'monthlyRent', 'currentDueBalance', 'status']) &&
+             data.keys().hasOnly([
+               'id', 'fullName', 'mobileNumber', 'emergencyContact', 'photoUri', 'meterPhotoUri',
+               'roomId', 'roomNumber', 'monthlyRent', 'moveInDate', 'totalSecurityAgreed',
+               'securityPaid', 'securityPaidDate', 'securityPromiseDate', 'initialElectricityMeter',
+               'electricityUnitRate', 'fixedWaterCharge', 'rentCycleType', 'isUtilitiesEnabled',
+               'tenantCategory', 'familyAadharNumber', 'familyAadharPhotoUri', 'familyAadharBackPhotoUri',
+               'villageStreet', 'postOffice', 'policeStation', 'district', 'stateName', 'pincode',
+               'roommatesInfo', 'totalFamilyMembers', 'currentDueBalance', 'status',
+               'linkedRenterUid', 'linkedRenterEmail', 'linkStatus', 'plannedLeaveDate', 'kycUpdatedAt'
+             ]) &&
+             data.id is number &&
+             data.roomNumber is string && data.roomNumber.size() <= 40 &&
+             data.monthlyRent is number && data.monthlyRent >= 0 &&
+             data.currentDueBalance is number &&
+             data.status is string && data.status.size() <= 30 &&
+             isValidRenterKycFields(data) &&
+             optStr(data, 'meterPhotoUri', 900000) &&
+             optNum(data, 'roomId') &&
+             optStr(data, 'moveInDate', 40) &&
+             optNum(data, 'totalSecurityAgreed') &&
+             optNum(data, 'securityPaid') &&
+             optStr(data, 'securityPaidDate', 40) &&
+             optStr(data, 'securityPromiseDate', 40) &&
+             optNum(data, 'initialElectricityMeter') &&
+             optNum(data, 'electricityUnitRate') &&
+             optNum(data, 'fixedWaterCharge') &&
+             optStr(data, 'rentCycleType', 30) &&
+             optBool(data, 'isUtilitiesEnabled') &&
+             optStr(data, 'linkedRenterUid', 128) &&
+             optStr(data, 'linkedRenterEmail', 200) &&
+             optStr(data, 'linkStatus', 30) &&
+             optStr(data, 'plannedLeaveDate', 40);
+    }
+
+    function isValidBill(data) {
+      return data.keys().hasAll(['id', 'renterId', 'renterName', 'roomNumber', 'billMonthYear', 'totalBillAmount', 'paidAmount', 'status']) &&
+             data.keys().hasOnly([
+               'id', 'renterId', 'renterName', 'roomNumber', 'billMonthYear', 'rentAmount',
+               'previousElectricityMeter', 'currentElectricityMeter', 'electricityUnits',
+               'electricityCost', 'waterCharge', 'otherCharge', 'otherNote', 'totalBillAmount',
+               'paidAmount', 'status', 'createdDate', 'dueDate', 'billingPeriod',
+               'previousDueAmount', 'advanceAdjusted', 'billType', 'meterPhotoUri',
+               'generatedBy', 'submissionId'
+             ]) &&
+             data.id is number &&
+             data.renterId is int && data.renterId > 0 &&
+             data.renterName is string && data.renterName.size() <= 120 &&
+             data.roomNumber is string && data.roomNumber.size() <= 40 &&
+             data.billMonthYear is string && data.billMonthYear.size() <= 60 &&
+             data.totalBillAmount is number && data.totalBillAmount >= 0 &&
+             data.paidAmount is number && data.paidAmount >= 0 &&
+             data.status is string && data.status.size() <= 30 &&
+             optNum(data, 'rentAmount') &&
+             optNum(data, 'previousElectricityMeter') &&
+             optNum(data, 'currentElectricityMeter') &&
+             optNum(data, 'electricityUnits') &&
+             optNum(data, 'electricityCost') &&
+             optNum(data, 'waterCharge') &&
+             optNum(data, 'otherCharge') &&
+             optStr(data, 'otherNote', 500) &&
+             optNum(data, 'createdDate') &&
+             optStr(data, 'dueDate', 40) &&
+             optStr(data, 'billingPeriod', 120) &&
+             optNum(data, 'previousDueAmount') &&
+             optNum(data, 'advanceAdjusted') &&
+             optStr(data, 'billType', 30) &&
+             optStr(data, 'meterPhotoUri', 2000) &&
+             optStr(data, 'generatedBy', 30) &&
+             optStr(data, 'submissionId', 128);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'renterId', 'renterName', 'roomNumber', 'amountPaid', 'paymentMode', 'paymentDate']) &&
+             data.keys().hasOnly([
+               'id', 'renterId', 'renterUid', 'renterName', 'roomNumber', 'amountPaid',
+               'paymentMode', 'paymentDate', 'paymentDateFormatted', 'billId', 'remarks',
+               'transactionRef', 'paidBy', 'billMonthYear', 'billingPeriod'
+             ]) &&
+             data.id is number &&
+             data.renterId is int && data.renterId > 0 &&
+             data.renterName is string && data.renterName.size() <= 120 &&
+             data.roomNumber is string && data.roomNumber.size() <= 40 &&
+             data.amountPaid is number && data.amountPaid > 0 && data.amountPaid <= 500000 &&
+             data.paymentMode in ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE', 'REFUND', 'OTHER'] &&
+             data.paymentDate is number && data.paymentDate >= 0 &&
+             optStr(data, 'renterUid', 128) &&
+             optStr(data, 'paymentDateFormatted', 60) &&
+             optNum(data, 'billId') &&
+             optStr(data, 'remarks', 500) &&
+             optStr(data, 'transactionRef', 128) &&
+             (!('paidBy' in data) || data.paidBy == null || data.paidBy in ['OWNER', 'RENTER_APP']) &&
+             optStr(data, 'billMonthYear', 60) &&
+             optStr(data, 'billingPeriod', 120);
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'amount', 'category', 'dateMs']) &&
+             data.keys().hasOnly(['id', 'amount', 'category', 'notes', 'dateMs', 'dateFormatted']) &&
+             data.id is number &&
+             data.amount is number && data.amount >= 0 &&
+             data.category is string && data.category.size() <= 80 &&
+             optStr(data, 'notes', 500) &&
+             data.dateMs is number &&
+             optStr(data, 'dateFormatted', 60);
+    }
+
+    function isValidPastRenter(data) {
+      return data.keys().hasAll(['id', 'roomNumber', 'name', 'endedDateMs']) &&
+             data.keys().hasOnly([
+               'id', 'roomNumber', 'name', 'mobileNumber', 'aadharNumber',
+               'address', 'startDate', 'endDate', 'endedDateMs', 'totalRentIncludingElectricity'
+             ]) &&
+             data.id is number &&
+             data.roomNumber is string && data.roomNumber.size() <= 40 &&
+             data.name is string && data.name.size() <= 120 &&
+             optStr(data, 'mobileNumber', 30) &&
+             optStr(data, 'aadharNumber', 30) &&
+             optStr(data, 'address', 500) &&
+             optStr(data, 'startDate', 40) &&
+             optStr(data, 'endDate', 40) &&
+             data.endedDateMs is number &&
+             optNum(data, 'totalRentIncludingElectricity');
+    }
+
+    function isValidJoinRequest(data) {
+      return data.keys().hasAll(['requestId', 'ownerUid', 'renterUid', 'renterName', 'status', 'createdAt']) &&
+             data.keys().hasOnly([
+               'requestId', 'ownerUid', 'propertyCode', 'renterUid', 'renterName', 'renterEmail',
+               'renterPhone', 'requestedRoom', 'status', 'rejectionReason', 'createdAt', 'reviewedAt',
+               'linkedRenterId', 'assignedRoom', 'emergencyContact', 'photoUri', 'tenantCategory',
+               'totalFamilyMembers', 'roommatesInfo', 'familyAadharNumber', 'familyAadharPhotoUri',
+               'familyAadharBackPhotoUri', 'villageStreet', 'postOffice', 'policeStation', 'district',
+               'stateName', 'pincode', 'moveInDate', 'rentCycleType', 'totalSecurityAgreed',
+               'securityPaid', 'securityPaidDate', 'securityPromiseDate', 'initialElectricityMeter',
+               'meterPhotoUri'
+             ]) &&
+             data.requestId is string && data.requestId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() <= 128 &&
+             data.renterUid is string && data.renterUid.size() <= 128 &&
+             data.renterName is string && data.renterName.size() <= 120 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.createdAt is number &&
+             optStr(data, 'propertyCode', 24) &&
+             optStr(data, 'renterEmail', 200) &&
+             optStr(data, 'renterPhone', 30) &&
+             optStr(data, 'requestedRoom', 40) &&
+             optStr(data, 'rejectionReason', 400) &&
+             optNum(data, 'reviewedAt') &&
+             optNum(data, 'linkedRenterId') &&
+             optStr(data, 'assignedRoom', 40) &&
+             optStr(data, 'emergencyContact', 30) &&
+             optStr(data, 'photoUri', 900000) &&
+             optStr(data, 'tenantCategory', 40) &&
+             optNum(data, 'totalFamilyMembers') &&
+             optStr(data, 'roommatesInfo', 2000) &&
+             optStr(data, 'familyAadharNumber', 30) &&
+             optStr(data, 'familyAadharPhotoUri', 900000) &&
+             optStr(data, 'familyAadharBackPhotoUri', 900000) &&
+             optStr(data, 'villageStreet', 200) &&
+             optStr(data, 'postOffice', 100) &&
+             optStr(data, 'policeStation', 100) &&
+             optStr(data, 'district', 100) &&
+             optStr(data, 'stateName', 100) &&
+             optStr(data, 'pincode', 20) &&
+             optStr(data, 'moveInDate', 40) &&
+             optStr(data, 'rentCycleType', 30) &&
+             optNum(data, 'totalSecurityAgreed') &&
+             optNum(data, 'securityPaid') &&
+             optStr(data, 'securityPaidDate', 40) &&
+             optStr(data, 'securityPromiseDate', 40) &&
+             optNum(data, 'initialElectricityMeter') &&
+             optStr(data, 'meterPhotoUri', 900000);
+    }
+
+    function isValidMeterSubmission(data) {
+      return data.keys().hasAll(['submissionId', 'ownerUid', 'renterUid', 'renterId', 'billMonthYear', 'status', 'createdAt']) &&
+             data.keys().hasOnly([
+               'submissionId', 'ownerUid', 'renterUid', 'renterId', 'renterName', 'roomNumber',
+               'billMonthYear', 'previousReading', 'currentReading', 'unitRate', 'fixedWaterCharge',
+               'monthlyRent', 'calculatedElectricityCost', 'estimatedTotal', 'billType',
+               'billingPeriod', 'note', 'meterPhotoBase64', 'status', 'rejectionReason',
+               'approvedBillId', 'processingStartedAt', 'createdAt', 'reviewedAt'
+             ]) &&
+             data.submissionId is string && data.submissionId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() <= 128 &&
+             data.renterUid is string && data.renterUid.size() <= 128 &&
+             data.renterId is int && data.renterId > 0 &&
+             data.billMonthYear is string && data.billMonthYear.size() <= 60 &&
+             data.status in ['PENDING', 'PROCESSING', 'APPROVED', 'REJECTED'] &&
+             data.createdAt is number &&
+             optStr(data, 'renterName', 120) &&
+             optStr(data, 'roomNumber', 40) &&
+             optNum(data, 'previousReading') &&
+             optNum(data, 'currentReading') &&
+             optNum(data, 'unitRate') &&
+             optNum(data, 'fixedWaterCharge') &&
+             optNum(data, 'monthlyRent') &&
+             optNum(data, 'calculatedElectricityCost') &&
+             optNum(data, 'estimatedTotal') &&
+             optStr(data, 'billType', 30) &&
+             optStr(data, 'billingPeriod', 120) &&
+             optStr(data, 'note', 500) &&
+             optStr(data, 'meterPhotoBase64', 900000) &&
+             optStr(data, 'rejectionReason', 400) &&
+             optNum(data, 'approvedBillId') &&
+             optNum(data, 'processingStartedAt') &&
+             optNum(data, 'reviewedAt');
+    }
+
+    function canLinkedRenterUpdateRenter(linkData, ownerUid, renterIdStr) {
+      return (
+        isActiveLinkDocStr(linkData, ownerUid, renterIdStr) &&
+        incoming().id == existing().id &&
+        (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'mobileNumber', 'emergencyContact', 'photoUri',
+              'tenantCategory', 'familyAadharNumber', 'familyAadharPhotoUri',
+              'familyAadharBackPhotoUri', 'villageStreet', 'postOffice',
+              'policeStation', 'district', 'stateName', 'pincode',
+              'totalFamilyMembers', 'roommatesInfo', 'kycUpdatedAt'
+            ]) &&
+            isValidRenterKycFields(incoming())
+          ) ||
+          (
+            existing().currentDueBalance > 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentDueBalance']) &&
+            incoming().currentDueBalance is number &&
+            incoming().currentDueBalance >= 0 &&
+            incoming().currentDueBalance < existing().currentDueBalance &&
+            incoming().currentDueBalance >= (existing().currentDueBalance - 500000)
+          )
+        )
+      ) || (
+        isLinkedDocToOwner(linkData, ownerUid) &&
+        string(linkData.renterId) == renterIdStr &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['linkStatus', 'linkedRenterUid']) &&
+        incoming().linkStatus == 'UNLINKED' &&
+        incoming().linkedRenterUid == null
+      );
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Property Code Directory
+    match /property_codes/{codeId} {
+      // Signed-in users can look up an exact 8-character property code; listing is strictly owner-scoped.
+      allow get: if isSignedIn() && isValidId(codeId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(codeId) &&
+                       isValidPropertyCode(incoming()) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().active == true;
+
+      allow update: if isSignedIn() &&
+                       isValidId(codeId) &&
+                       isValidPropertyCode(incoming()) &&
+                       (
+                         // Owner updates or claims/re-claims a deactivated code
+                         (
+                           incoming().ownerUid == request.auth.uid &&
+                           (existing().ownerUid == request.auth.uid || existing().ownerUid == '' || existing().active == false)
+                         ) ||
+                         // Owner releases their own active code
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().ownerUid == '' &&
+                           incoming().active == false
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(codeId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 2. Canonical Renter Links
+    match /renter_links/{renterUid} {
+      allow get: if isSignedIn() && isValidId(renterUid) &&
+                    (request.auth.uid == renterUid || (resource != null && existing().ownerUid == request.auth.uid));
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(renterUid) &&
+                       isValidRenterLink(incoming()) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().renterUid == renterUid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(renterUid) &&
+                       isValidRenterLink(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().renterUid == existing().renterUid &&
+                       (
+                         existing().ownerUid == request.auth.uid ||
+                         (
+                           request.auth.uid == renterUid &&
+                           incoming().renterId == existing().renterId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['renterName', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(renterUid) &&
+                       (request.auth.uid == renterUid || existing().ownerUid == request.auth.uid);
+    }
+
+    // 3. Users & Owner Subcollections
+    match /users/{userId} {
+      // Only the account owner or their actively linked renters may read the profile (no public/cross-user list).
+      allow get: if isSignedIn() && isValidId(userId) &&
+                    (request.auth.uid == userId || isLinkedToOwner(userId));
+      allow list: if false;
+
+      allow create, update: if isOwner(userId) &&
+                               isValidId(userId) &&
+                               isValidUserProfile(incoming());
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Rooms (Owner-only)
+      match /rooms/{roomId} {
+        allow get, delete: if isOwner(userId) && isValidId(roomId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(roomId) && isValidRoom(incoming());
+      }
+
+      // Expenses (Owner-only)
+      match /expenses/{expenseId} {
+        allow get, delete: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(expenseId) && isValidExpense(incoming());
+      }
+
+      // Past Renters (Owner-only)
+      match /past_renters/{pastId} {
+        allow get, delete: if isOwner(userId) && isValidId(pastId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(pastId) && isValidPastRenter(incoming());
+      }
+
+      // Renters (Owner CRUD + Scoped Linked Renter KYC/Balance/Unlink updates)
+      match /renters/{renterId} {
+        allow get: if isValidId(renterId) &&
+                      (isOwner(userId) || (isLinkedToOwner(userId) && string(renterLink().renterId) == renterId));
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(renterId) && isValidRenter(incoming());
+        allow delete: if isOwner(userId) && isValidId(renterId);
+
+        allow update: if isValidId(renterId) &&
+                         (
+                           (isOwner(userId) && isValidRenter(incoming())) ||
+                           (hasRenterLink() && canLinkedRenterUpdateRenter(renterLink(), userId, renterId))
+                         );
+      }
+
+      // Bills (Owner CRUD + Linked Renter scoped read & bounded self-payment status update)
+      match /bills/{billId} {
+        allow get: if isValidId(billId) &&
+                      (isOwner(userId) || (isLinkedToOwner(userId) && (resource == null || existing().renterId == renterLink().renterId)));
+        allow list: if isOwner(userId) || (isLinkedToOwner(userId) && existing().renterId == renterLink().renterId);
+        allow create: if isOwner(userId) && isValidId(billId) && isValidBill(incoming());
+        allow delete: if isOwner(userId) && isValidId(billId);
+
+        allow update: if isValidId(billId) &&
+                         (
+                           (isOwner(userId) && isValidBill(incoming())) ||
+                           (
+                             isActiveLinkedRenterId(userId, existing().renterId) &&
+                             existing().status != 'PAID' &&
+                             incoming().renterId == existing().renterId &&
+                             incoming().totalBillAmount == existing().totalBillAmount &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'status']) &&
+                             incoming().paidAmount is number &&
+                             incoming().paidAmount > existing().paidAmount &&
+                             incoming().paidAmount <= existing().totalBillAmount &&
+                             (
+                               (incoming().paidAmount >= existing().totalBillAmount && incoming().status == 'PAID') ||
+                               (incoming().paidAmount < existing().totalBillAmount && incoming().status == 'PARTIAL')
+                             )
+                           )
+                         );
+      }
+
+      // Payments (Owner CRUD + Linked Renter scoped read & bounded RENTER_APP self-payment create)
+      match /payments/{paymentId} {
+        allow get: if isValidId(paymentId) &&
+                      (isOwner(userId) || (isLinkedToOwner(userId) && (resource == null || existing().renterId == renterLink().renterId)));
+        allow list: if isOwner(userId) || (isLinkedToOwner(userId) && existing().renterId == renterLink().renterId);
+        allow update: if isOwner(userId) && isValidId(paymentId) && isValidPayment(incoming());
+        allow delete: if isOwner(userId) && isValidId(paymentId);
+
+        allow create: if isValidId(paymentId) &&
+                         isValidPayment(incoming()) &&
+                         (
+                           isOwner(userId) ||
+                           (
+                             isActiveLinkedRenterId(userId, incoming().renterId) &&
+                             incoming().paidBy == 'RENTER_APP' &&
+                             incoming().renterUid == request.auth.uid &&
+                             incoming().paymentMode in ['UPI', 'CASH', 'BANK_TRANSFER']
+                           )
+                         );
+      }
+
+      // Join Requests
+      match /join_requests/{requestId} {
+        allow get: if isValidId(requestId) &&
+                      (isOwner(userId) || (isSignedIn() && (resource == null || existing().renterUid == request.auth.uid)));
+        allow list: if isOwner(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(requestId) &&
+                         isValidJoinRequest(incoming()) &&
+                         incoming().renterUid == request.auth.uid &&
+                         incoming().ownerUid == userId &&
+                         incoming().status == 'PENDING';
+
+        allow update: if isOwner(userId) &&
+                         isValidId(requestId) &&
+                         incoming().renterUid == existing().renterUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'linkedRenterId', 'assignedRoom', 'rejectionReason', 'reviewedAt'
+                         ]) &&
+                         incoming().status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                         optNum(incoming(), 'linkedRenterId') &&
+                         optStr(incoming(), 'assignedRoom', 40) &&
+                         optStr(incoming(), 'rejectionReason', 400) &&
+                         optNum(incoming(), 'reviewedAt');
+
+        allow delete: if isValidId(requestId) &&
+                         (isOwner(userId) || (isSignedIn() && existing().renterUid == request.auth.uid));
+      }
+
+      // Meter Submissions
+      match /meter_submissions/{submissionId} {
+        allow get: if isValidId(submissionId) &&
+                      (isOwner(userId) || (isSignedIn() && (resource == null || existing().renterUid == request.auth.uid)));
+        allow list: if isOwner(userId) || (isSignedIn() && existing().renterUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(submissionId) &&
+                         isValidMeterSubmission(incoming()) &&
+                         isActiveLinkedRenterId(userId, incoming().renterId) &&
+                         incoming().renterUid == request.auth.uid &&
+                         incoming().ownerUid == userId &&
+                         incoming().status == 'PENDING';
+
+        allow update: if isOwner(userId) &&
+                         isValidId(submissionId) &&
+                         incoming().renterUid == existing().renterUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'processingStartedAt', 'approvedBillId', 'rejectionReason', 'reviewedAt'
+                         ]) &&
+                         incoming().status in ['PENDING', 'PROCESSING', 'APPROVED', 'REJECTED'] &&
+                         optNum(incoming(), 'processingStartedAt') &&
+                         optNum(incoming(), 'approvedBillId') &&
+                         optStr(incoming(), 'rejectionReason', 400) &&
+                         optNum(incoming(), 'reviewedAt');
+
+        allow delete: if isOwner(userId) && isValidId(submissionId);
+      }
+    }
+  }
+}

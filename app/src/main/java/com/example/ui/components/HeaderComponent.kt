@@ -36,6 +36,7 @@ fun HeaderComponent(
     val formattedEnglishDate = dateFormat.format(Calendar.getInstance().time)
 
     val colors = AppTheme.colors
+    val isHindi = selectedLanguage == "HI"
 
     Column(
         modifier = Modifier
@@ -45,7 +46,7 @@ fun HeaderComponent(
                     colors = colors.headerGradient
                 )
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         // Top Bar: Profile Avatar | Hello, Landlord! + Date | Notification Bell
         Row(
@@ -53,75 +54,91 @@ fun HeaderComponent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Profile Avatar (Clicking opens navigation drawer)
+            // Profile Avatar (48.dp touch target opening navigation drawer)
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFFEF08A))
-                    .border(2.dp, if (colors.isDark) Color(0xFF38BDF8) else Color(0xFFDADDDE), CircleShape)
-                    .clickable { onProfileIconClick() },
+                    .clickable(onClick = onProfileIconClick),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = getAvatarEmoji(landlordPhotoUrl),
-                    fontSize = 22.sp
-                )
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(if (colors.isDark) colors.surfaceVariant else colors.powerAmberBg)
+                        .border(2.dp, if (colors.isDark) colors.accentBlue else colors.border, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = getAvatarEmoji(landlordPhotoUrl),
+                        fontSize = 21.sp
+                    )
+                }
             }
 
-            // Center Column: Hello, Ankush! & Date below
+            // Center Column: Hello, Name! & Date below
             val displayName = landlordName.ifBlank { "Ankush" }
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "Hello, $displayName!",
-                    fontSize = 18.sp,
+                    text = if (isHindi) "नमस्ते, $displayName!" else "Hello, $displayName!",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = colors.headerText
+                    color = colors.headerText,
+                    maxLines = 1
                 )
                 Text(
                     text = formattedEnglishDate,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
-                    color = colors.headerSubtext
+                    color = colors.headerSubtext,
+                    maxLines = 1
                 )
             }
 
-            // Notification Bell with Badge
+            // Notification Bell with Badge (48.dp accessible target)
             Box(contentAlignment = Alignment.TopEnd) {
                 IconButton(
                     onClick = onNotificationClick,
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (colors.isDark) colors.surfaceVariant else Color(0xFFDADDDE))
+                        .size(48.dp)
                         .testTag("notification_bell_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.NotificationsNone,
-                        contentDescription = "Notifications",
-                        tint = colors.headerText,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceCard)
+                            .border(1.dp, colors.borderLight, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsNone,
+                            contentDescription = "Notifications",
+                            tint = colors.headerText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 if (notificationCount > 0) {
                     Box(
                         modifier = Modifier
-                            .offset(x = (-2).dp, y = (2).dp)
-                            .size(16.dp)
-                            .background(Color(0xFFEF4444), CircleShape)
-                            .border(1.5.dp, Color(0xFFDADDDE), CircleShape),
+                            .offset(x = (-4).dp, y = 4.dp)
+                            .size(18.dp)
+                            .background(colors.rentDueText, CircleShape)
+                            .border(1.5.dp, colors.background, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (notificationCount > 9) "9+" else notificationCount.toString(),
                             color = Color.White,
-                            fontSize = 8.5.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.model.PropertyLocationData
 import com.example.security.SecurePrefCrypto
 
 class AppPreferences(context: Context) {
@@ -79,6 +80,53 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_ASKED_NOTIFICATION_PERMISSION, false)
         set(value) = prefs.edit().putBoolean(KEY_ASKED_NOTIFICATION_PERMISSION, value).apply()
 
+    var lastSeenNoticeTimestamp: Long
+        get() = prefs.getLong(KEY_LAST_SEEN_NOTICE_TS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_SEEN_NOTICE_TS, value).apply()
+
+    fun getPropertyLocation(): PropertyLocationData {
+        val latStr = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_LATITUDE, null)
+        val lngStr = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_LONGITUDE, null)
+        val accStr = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_ACCURACY, null)
+        return PropertyLocationData(
+            latitude = latStr?.toDoubleOrNull(),
+            longitude = lngStr?.toDoubleOrNull(),
+            geohash = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_GEOHASH, "") ?: "",
+            accuracyMeters = accStr?.toFloatOrNull(),
+            addressLine = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_ADDRESS, "") ?: "",
+            landmark = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_LANDMARK, "") ?: "",
+            city = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_CITY, "") ?: "",
+            pincode = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_PINCODE, "") ?: "",
+            updatedAt = prefs.getLong(KEY_PROPERTY_LOCATION_UPDATED_AT, 0L),
+            propertyTitle = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_TITLE, "") ?: "",
+            contactPhone = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_CONTACT_PHONE, "") ?: "",
+            isPubliclyListed = prefs.getBoolean(KEY_PROPERTY_PUBLICLY_LISTED, false),
+            allowPublicContact = prefs.getBoolean(KEY_PROPERTY_ALLOW_PUBLIC_CONTACT, true)
+        )
+    }
+
+    fun savePropertyLocation(location: PropertyLocationData) {
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_LATITUDE, location.latitude?.toString())
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_LONGITUDE, location.longitude?.toString())
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_GEOHASH, location.geohash)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_ACCURACY, location.accuracyMeters?.toString())
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_ADDRESS, location.addressLine)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_LANDMARK, location.landmark)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_CITY, location.city)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_PINCODE, location.pincode)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_TITLE, location.propertyTitle)
+        SecurePrefCrypto.putString(prefs, KEY_PROPERTY_CONTACT_PHONE, location.contactPhone)
+        prefs.edit()
+            .putLong(KEY_PROPERTY_LOCATION_UPDATED_AT, location.updatedAt)
+            .putBoolean(KEY_PROPERTY_PUBLICLY_LISTED, location.isPubliclyListed)
+            .putBoolean(KEY_PROPERTY_ALLOW_PUBLIC_CONTACT, location.allowPublicContact)
+            .apply()
+    }
+
+    fun clearPropertyLocation() {
+        savePropertyLocation(PropertyLocationData())
+    }
+
     fun clearAllPreferences() {
         prefs.edit().clear().apply()
     }
@@ -102,5 +150,19 @@ class AppPreferences(context: Context) {
         private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
         private const val KEY_DAILY_DUE_REMINDERS_ENABLED = "daily_due_reminders_enabled"
         private const val KEY_ASKED_NOTIFICATION_PERMISSION = "asked_notification_permission"
+        private const val KEY_PROPERTY_LATITUDE = "property_latitude"
+        private const val KEY_PROPERTY_LONGITUDE = "property_longitude"
+        private const val KEY_PROPERTY_GEOHASH = "property_geohash"
+        private const val KEY_PROPERTY_ACCURACY = "property_accuracy_meters"
+        private const val KEY_PROPERTY_ADDRESS = "property_address"
+        private const val KEY_PROPERTY_LANDMARK = "property_landmark"
+        private const val KEY_PROPERTY_CITY = "property_city"
+        private const val KEY_PROPERTY_PINCODE = "property_pincode"
+        private const val KEY_PROPERTY_LOCATION_UPDATED_AT = "property_location_updated_at"
+        private const val KEY_PROPERTY_TITLE = "property_title"
+        private const val KEY_PROPERTY_CONTACT_PHONE = "property_contact_phone"
+        private const val KEY_PROPERTY_PUBLICLY_LISTED = "property_publicly_listed"
+        private const val KEY_PROPERTY_ALLOW_PUBLIC_CONTACT = "property_allow_public_contact"
+        private const val KEY_LAST_SEEN_NOTICE_TS = "last_seen_notice_timestamp"
     }
 }

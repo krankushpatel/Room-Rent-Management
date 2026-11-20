@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,10 +12,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
@@ -22,7 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -32,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BillEntity
 import com.example.data.model.RenterEntity
+import com.example.ui.components.AppEmptyState
+import com.example.ui.components.AppStatusPill
 import com.example.ui.components.HeaderComponent
 import com.example.ui.components.LedgerOverviewCards
 import com.example.ui.components.RenterCard
@@ -58,7 +64,9 @@ fun DashboardScreen(
     notificationCount: Int = 0,
     onNotificationClick: () -> Unit = {},
     hasDrivePermission: Boolean = true,
-    onLinkGoogleDrive: () -> Unit = {}
+    onLinkGoogleDrive: () -> Unit = {},
+    openIssueCount: Int = 0,
+    onOpenComms: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isHindi = selectedLanguage == "HI"
@@ -110,13 +118,13 @@ fun DashboardScreen(
             onNotificationClick = onNotificationClick
         )
 
-        // Google Drive Connection Banner (if not yet granted)
+        // Google Drive Connection Banner (Compact chip when not linked)
         if (!hasDrivePermission) {
             Surface(
                 onClick = onLinkGoogleDrive,
-                shape = RoundedCornerShape(12.dp),
-                color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (colors.isDark) Color(0xFF3B82F6) else Color(0xFF93C5FD)),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.advancePurpleBg,
+                border = BorderStroke(1.dp, colors.advancePurpleBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -131,39 +139,44 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFDBEAFE),
-                            modifier = Modifier.size(36.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.accentBlue.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("☁️", fontSize = 18.sp)
-                            }
+                            Icon(
+                                imageVector = Icons.Default.CloudUpload,
+                                contentDescription = null,
+                                tint = colors.accentBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                         Column {
                             Text(
-                                text = if (isHindi) "Google Drive लिंक करें (₹0 फ़्री स्टोरेज)" else "Link Google Drive (₹0 Free Storage)",
-                                fontSize = 13.sp,
+                                text = if (isHindi) "Google Drive लिंक करें (₹0 फ़्री)" else "Link Google Drive (Free Backup)",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = if (isHindi) "मीटर फोटो व बैकअप आपके ड्राइव में ऑटो-सेव करने हेतु टैप करें" else "Tap to auto-save meter photos & backups to your Drive",
-                                fontSize = 11.sp,
+                                text = if (isHindi) "मीटर फोटो व बैकअप ऑटो-सेव हेतु टैप करें" else "Auto-save meter photos & ledger backups",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = AccentBlue
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.accentBlue
                     ) {
                         Text(
-                            text = if (isHindi) "लिंक करें" else "Link",
+                            text = if (isHindi) "लिंक" else "Link",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -183,20 +196,118 @@ fun DashboardScreen(
                 )
             }
 
+            // Quick Communications Strip (Tenant Issues + Owner Notice Board)
+            if (onOpenComms != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            onClick = { onOpenComms(0) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (openIssueCount > 0) colors.powerAmberBg else colors.surfaceCard,
+                            border = BorderStroke(
+                                1.dp,
+                                if (openIssueCount > 0) colors.powerAmberBorder else colors.border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .testTag("dashboard_open_issues_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ReportProblem,
+                                    contentDescription = null,
+                                    tint = if (openIssueCount > 0) colors.powerAmberText else colors.accentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isHindi) "शिकायतें" else "Tenant Issues",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (openIssueCount > 0) {
+                                            if (isHindi) "$openIssueCount खुली हैं" else "$openIssueCount open"
+                                        } else {
+                                            if (isHindi) "कोई लंबित नहीं" else "All clear"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (openIssueCount > 0) colors.powerAmberText else colors.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onOpenComms(1) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.surfaceCard,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .testTag("dashboard_send_notice_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Campaign,
+                                    contentDescription = null,
+                                    tint = colors.brandPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isHindi) "नोटिस भेजें" else "Notice Board",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isHindi) "सभी या किसी 1 को" else "All or personal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Quick 1-Tap Rent Due Reminders Widget
             if (dueRenters.isNotEmpty()) {
                 item {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                             .testTag("upcoming_dues_widget"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
+                        border = BorderStroke(1.dp, colors.rentDueBorder)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            // Header of Dues Widget
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -204,11 +315,11 @@ fun DashboardScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(24.dp)
+                                            .size(28.dp)
                                             .clip(CircleShape)
                                             .background(colors.rentDueBg),
                                         contentAlignment = Alignment.Center
@@ -217,35 +328,27 @@ fun DashboardScreen(
                                             imageVector = Icons.Default.NotificationsActive,
                                             contentDescription = null,
                                             tint = colors.rentDueText,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                     Text(
-                                        text = if (isHindi) "बकाया किराया रिमाइंडर (1-टैप)" else "Pending Dues & Reminders",
+                                        text = if (isHindi) "बकाया किराया रिमाइंडर" else "Pending Dues & Reminders",
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
                                         color = colors.textPrimary
                                     )
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = colors.rentDueBg,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.rentDueBorder)
-                                ) {
-                                    Text(
-                                        text = "${dueRenters.size} ${if (isHindi) "बाकी" else "due"} • ₹${"%,.0f".format(totalPendingAmount)}",
-                                        color = colors.rentDueText,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                                AppStatusPill(
+                                    text = "${dueRenters.size} ${if (isHindi) "बाकी" else "due"} • ₹${"%,.0f".format(totalPendingAmount)}",
+                                    backgroundColor = colors.rentDueBg,
+                                    textColor = colors.rentDueText,
+                                    borderColor = colors.rentDueBorder
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            // Horizontal scroll of tenants with pending dues
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(horizontal = 2.dp)
@@ -258,14 +361,14 @@ fun DashboardScreen(
                                     val latestBill = renterBills.maxByOrNull { it.createdDate }
 
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier.width(220.dp)
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.surfaceVariant,
+                                        border = BorderStroke(1.dp, colors.borderLight),
+                                        modifier = Modifier.width(230.dp)
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -274,11 +377,11 @@ fun DashboardScreen(
                                             ) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = if (colors.isDark) Color(0xFF334155) else Color(0xFFE2E8F0)
+                                                    color = colors.surfaceCard
                                                 ) {
                                                     Text(
                                                         text = renter.roomNumber.uppercase(),
-                                                        fontSize = 10.sp,
+                                                        style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = colors.textPrimary,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -287,7 +390,7 @@ fun DashboardScreen(
 
                                                 Text(
                                                     text = "₹${"%,.0f".format(renterTotalDue)}",
-                                                    fontSize = 13.sp,
+                                                    style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     color = colors.rentDueText
                                                 )
@@ -296,19 +399,17 @@ fun DashboardScreen(
                                             Text(
                                                 text = renter.fullName,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = colors.textPrimary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
 
-                                            // Action Buttons: 🟢 WhatsApp with UPI link & 💳 Collect
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                // WhatsApp reminder with UPI link
                                                 Button(
                                                     onClick = {
                                                         WhatsAppReminderUtils.sendWhatsAppRentReminder(
@@ -320,49 +421,48 @@ fun DashboardScreen(
                                                             isHindi = isHindi
                                                         )
                                                     },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .height(28.dp)
+                                                        .heightIn(min = 48.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Send,
                                                         contentDescription = "WhatsApp",
                                                         tint = Color.White,
-                                                        modifier = Modifier.size(12.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(4.dp))
                                                     Text(
                                                         text = if (isHindi) "रिमाइंडर" else "Remind",
-                                                        fontSize = 11.sp,
+                                                        style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = Color.White
                                                     )
                                                 }
 
-                                                // Collect
                                                 OutlinedButton(
                                                     onClick = { onRenterCollectClick(renter) },
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.accentTeal),
-                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accentTeal),
-                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, colors.brandPrimary),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.brandPrimary),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .height(28.dp)
+                                                        .heightIn(min = 48.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Payments,
                                                         contentDescription = "Collect",
-                                                        tint = colors.accentTeal,
-                                                        modifier = Modifier.size(12.dp)
+                                                        tint = colors.brandPrimary,
+                                                        modifier = Modifier.size(14.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
                                                     Text(
                                                         text = if (isHindi) "जमा" else "Collect",
-                                                        fontSize = 11.sp,
+                                                        style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
@@ -379,13 +479,13 @@ fun DashboardScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(12.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.rentPaidBg,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.rentPaidBorder)
+                        border = BorderStroke(1.dp, colors.rentPaidBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -393,11 +493,11 @@ fun DashboardScreen(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = colors.rentPaidText,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (isHindi) "🎉 सभी कमरों का किराया चुकता है!" else "🎉 All clear! All active rents are settled.",
-                                fontSize = 12.sp,
+                                text = if (isHindi) "सभी कमरों का किराया चुकता है!" else "All clear! All active rents are settled.",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.rentPaidText
                             )
@@ -406,68 +506,86 @@ fun DashboardScreen(
                 }
             }
 
-            // Search Bar ("कमरा / किरायेदार खोजें...") - Thinner & Sleek
+            // Section Header + Search Bar
             item {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surfaceCard)
-                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            text = if (isHindi) "सक्रिय किरायेदार (${filteredRenters.size})" else "Active Renters (${filteredRenters.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = colors.textPrimary
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceCard)
+                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = if (selectedLanguage == "HI") "कमरा / किरायेदार खोजें..." else "Search room / renter...",
-                                    fontSize = 13.sp,
-                                    color = colors.textMuted,
-                                    fontWeight = FontWeight.Medium
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = if (isHindi) "कमरा / किरायेदार खोजें..." else "Search room / renter...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                androidx.compose.foundation.text.BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("search_renters_input"),
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.brandPrimary)
                                 )
                             }
-                            androidx.compose.foundation.text.BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("search_renters_input"),
-                                singleLine = true,
-                                textStyle = androidx.compose.ui.text.TextStyle(
-                                    fontSize = 13.sp,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accentTeal)
-                            )
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Clear search",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -477,27 +595,22 @@ fun DashboardScreen(
             // Renter Cards List
             if (filteredRenters.isEmpty()) {
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (searchQuery.isNotBlank()) "No renters found" else "No active renters yet",
-                                color = colors.textMuted,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = onAddRenterClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = RentPaidGreen)
-                            ) {
-                                Text("+ Add New Renter", color = Color.White)
-                            }
-                        }
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                        AppEmptyState(
+                            icon = Icons.Default.People,
+                            title = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "कोई किरायेदार नहीं मिला" else "No renters found"
+                            } else {
+                                if (isHindi) "अभी कोई सक्रिय किरायेदार नहीं है" else "No active renters yet"
+                            },
+                            subtitle = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "दूसरा नाम या कमरा नंबर खोजकर देखें।" else "Try searching by another name, room number, or phone."
+                            } else {
+                                if (isHindi) "कमरा किराये पर देने के लिए नया किरायेदार जोड़ें।" else "Add your first tenant to start tracking rent and electricity bills."
+                            },
+                            actionLabel = if (searchQuery.isBlank()) (if (isHindi) "+ नया किरायेदार जोड़ें" else "+ Add New Renter") else null,
+                            onActionClick = if (searchQuery.isBlank()) onAddRenterClick else null
+                        )
                     }
                 }
             } else {

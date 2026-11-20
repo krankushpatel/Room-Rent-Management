@@ -33,6 +33,9 @@ import com.example.data.model.PaymentLogEntity
 import com.example.data.model.RenterEntity
 import com.example.data.model.RenterPortalState
 import com.example.notifications.SystemNotificationHelper
+import com.example.ui.components.AdaptiveContentContainer
+import com.example.ui.components.AppStatusPill
+import com.example.ui.components.RentAgreementDialog
 import com.example.ui.components.RenterAvatarView
 import com.example.ui.components.RenterDrawerSheet
 import com.example.ui.components.RenterKycDialog
@@ -75,10 +78,20 @@ fun RenterPortalScreen(
     val renterPhotoUrl by viewModel.landlordPhotoUrl.collectAsStateWithLifecycle()
     val renterPhonePref by viewModel.renterPhone.collectAsStateWithLifecycle()
     val isActionLoading by viewModel.isRenterActionLoading.collectAsStateWithLifecycle()
+    val nearbyProperties by viewModel.nearbyProperties.collectAsStateWithLifecycle()
+    val isSearchingNearby by viewModel.isSearchingNearby.collectAsStateWithLifecycle()
+    val nearbySearchError by viewModel.nearbySearchError.collectAsStateWithLifecycle()
+    val hasSearchedNearby by viewModel.hasSearchedNearby.collectAsStateWithLifecycle()
+    val unreadNoticeCount by viewModel.unreadRenterNoticeCount.collectAsStateWithLifecycle()
+    val isCommsActionLoading by viewModel.isCommsActionLoading.collectAsStateWithLifecycle()
 
     val isHindi = selectedLanguage == "HI"
     var selectedTab by remember { mutableStateOf(RenterNavTab.HOME) }
     var viewingVacatedHistory by remember { mutableStateOf(false) }
+    var showNearbyRooms by remember { mutableStateOf(false) }
+    var showRenterComms by remember { mutableStateOf(false) }
+    var renterCommsInitialTab by remember { mutableIntStateOf(0) }
+    var showRenterAgreementDialog by remember { mutableStateOf(false) }
     var showRenterProfileDialog by remember { mutableStateOf(false) }
     var showUnlinkConfirmDialog by remember { mutableStateOf(false) }
     var payNowTarget by remember { mutableStateOf<Pair<Double, BillEntity?>?>(null) }
@@ -87,15 +100,32 @@ fun RenterPortalScreen(
     LaunchedEffect(pendingNotificationTarget) {
         when (pendingNotificationTarget) {
             SystemNotificationHelper.TARGET_RENTER_HOME -> {
+                showRenterComms = false
                 selectedTab = RenterNavTab.HOME
                 viewModel.clearPendingNotificationTarget()
             }
             SystemNotificationHelper.TARGET_RENTER_METER -> {
+                showRenterComms = false
                 selectedTab = RenterNavTab.METER
                 viewModel.clearPendingNotificationTarget()
             }
             SystemNotificationHelper.TARGET_RENTER_BILLS -> {
+                showRenterComms = false
                 selectedTab = RenterNavTab.BILLS
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_RENTER_NOTICES -> {
+                renterCommsInitialTab = 0
+                showRenterComms = true
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_RENTER_ISSUES -> {
+                renterCommsInitialTab = 1
+                showRenterComms = true
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_RENTER_AGREEMENT -> {
+                showRenterAgreementDialog = true
                 viewModel.clearPendingNotificationTarget()
             }
         }
@@ -114,7 +144,7 @@ fun RenterPortalScreen(
     val effectivePhoto = linkedRenter?.photoUri?.takeIf { it.isNotBlank() } ?: renterPhotoUrl
     val isKycComplete = remember(linkedRenter) { RenterKycUtils.isRenterKycComplete(linkedRenter) }
 
-    if (viewingVacatedHistory) {
+    if (viewingVacatedHistory && !showNearbyRooms) {
         BackHandler { viewingVacatedHistory = false }
     }
 
@@ -159,6 +189,27 @@ fun RenterPortalScreen(
                     scope.launch { drawerState.close() }
                     showRenterProfileDialog = true
                 },
+                unreadNoticeCount = unreadNoticeCount,
+                openIssueCount = portalState.myIssues.count { it.status != "RESOLVED" },
+                hasAgreement = portalState.rentAgreement?.hasDocument == true,
+                onOpenAgreement = {
+                    scope.launch { drawerState.close() }
+                    showRenterAgreementDialog = true
+                },
+                onOpenNotices = {
+                    scope.launch { drawerState.close() }
+                    renterCommsInitialTab = 0
+                    showRenterComms = true
+                },
+                onOpenIssues = {
+                    scope.launch { drawerState.close() }
+                    renterCommsInitialTab = 1
+                    showRenterComms = true
+                },
+                onOpenNearbyRooms = {
+                    scope.launch { drawerState.close() }
+                    showNearbyRooms = true
+                },
                 onUnlinkProperty = {
                     scope.launch { drawerState.close() }
                     showUnlinkConfirmDialog = true
@@ -174,142 +225,284 @@ fun RenterPortalScreen(
             )
         }
     ) {
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("renter_portal_screen"),
-            containerColor = colors.background,
-            topBar = {
-                RenterPortalTopBar(
-                    renterName = effectiveName,
-                    renterPhotoUrl = effectivePhoto,
-                    roomNumber = effectiveRoom,
-                    ownerName = effectiveOwner,
-                    isActiveLink = isActiveLink,
-                    isHindi = isHindi,
-                    onAvatarClick = { scope.launch { drawerState.open() } }
-                )
-            },
-            bottomBar = {
-                if (isActiveLink) {
-                    Surface(color = colors.surfaceCard, shadowElevation = 8.dp) {
-                        Column {
-                            HorizontalDivider(color = colors.border, thickness = 1.dp)
-                            NavigationBar(
-                                containerColor = colors.surfaceCard,
-                                contentColor = colors.textPrimary,
-                                tonalElevation = 0.dp,
-                                windowInsets = WindowInsets.navigationBars,
-                                modifier = Modifier.testTag("renter_bottom_nav")
-                            ) {
-                                NavigationBarItem(
-                                    selected = selectedTab == RenterNavTab.HOME,
-                                    onClick = { selectedTab = RenterNavTab.HOME },
-                                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                    label = {
-                                        Text(
-                                            text = if (isHindi) "होम" else "Home",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    ),
-                                    modifier = Modifier.testTag("renter_nav_home")
-                                )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isFullSubScreenOpen = showNearbyRooms || showRenterComms
+            val useNavRail = maxWidth >= 600.dp && isActiveLink && !isFullSubScreenOpen
+            val pendingOrRejectedCount = portalState.myMeterSubmissions.count {
+                it.status == "PENDING" || it.status == "REJECTED"
+            }
+            val unpaidBillsCount = portalState.bills.count { it.status != "PAID" }
 
-                                val pendingOrRejectedCount = portalState.myMeterSubmissions.count {
-                                    it.status == "PENDING" || it.status == "REJECTED"
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("renter_portal_screen"),
+                containerColor = colors.background,
+                topBar = {
+                    if (!isFullSubScreenOpen) {
+                        RenterPortalTopBar(
+                            renterName = effectiveName,
+                            renterPhotoUrl = effectivePhoto,
+                            roomNumber = effectiveRoom,
+                            ownerName = effectiveOwner,
+                            isActiveLink = isActiveLink,
+                            isHindi = isHindi,
+                            onAvatarClick = { scope.launch { drawerState.open() } }
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (isActiveLink && !useNavRail && !isFullSubScreenOpen) {
+                        Surface(color = colors.surfaceCard, shadowElevation = 8.dp) {
+                            Column {
+                                HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                NavigationBar(
+                                    containerColor = colors.surfaceCard,
+                                    contentColor = colors.textPrimary,
+                                    tonalElevation = 0.dp,
+                                    windowInsets = WindowInsets.navigationBars,
+                                    modifier = Modifier.testTag("renter_bottom_nav")
+                                ) {
+                                    NavigationBarItem(
+                                        selected = selectedTab == RenterNavTab.HOME,
+                                        onClick = { selectedTab = RenterNavTab.HOME },
+                                        icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                        label = {
+                                            Text(
+                                                text = if (isHindi) "होम" else "Home",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = colors.navBarSelectedIcon,
+                                            selectedTextColor = colors.navBarSelectedText,
+                                            indicatorColor = colors.navBarIndicator,
+                                            unselectedIconColor = colors.textMuted,
+                                            unselectedTextColor = colors.textMuted
+                                        ),
+                                        modifier = Modifier.testTag("renter_nav_home")
+                                    )
+
+                                    NavigationBarItem(
+                                        selected = selectedTab == RenterNavTab.METER,
+                                        onClick = { selectedTab = RenterNavTab.METER },
+                                        icon = {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (pendingOrRejectedCount > 0) {
+                                                        Badge(containerColor = colors.accentBlue, contentColor = Color.White) {
+                                                            Text("$pendingOrRejectedCount", fontSize = 9.sp)
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.ElectricMeter, contentDescription = "Meter")
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isHindi) "मीटर" else "Meter",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = colors.navBarSelectedIcon,
+                                            selectedTextColor = colors.navBarSelectedText,
+                                            indicatorColor = colors.navBarIndicator,
+                                            unselectedIconColor = colors.textMuted,
+                                            unselectedTextColor = colors.textMuted
+                                        ),
+                                        modifier = Modifier.testTag("renter_nav_meter")
+                                    )
+
+                                    NavigationBarItem(
+                                        selected = selectedTab == RenterNavTab.BILLS,
+                                        onClick = { selectedTab = RenterNavTab.BILLS },
+                                        icon = {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (unpaidBillsCount > 0) {
+                                                        Badge(containerColor = colors.rentDueText, contentColor = Color.White) {
+                                                            Text("$unpaidBillsCount", fontSize = 9.sp)
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.ReceiptLong, contentDescription = "Bills")
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isHindi) "बिल व रसीद" else "Bills",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = colors.navBarSelectedIcon,
+                                            selectedTextColor = colors.navBarSelectedText,
+                                            indicatorColor = colors.navBarIndicator,
+                                            unselectedIconColor = colors.textMuted,
+                                            unselectedTextColor = colors.textMuted
+                                        ),
+                                        modifier = Modifier.testTag("renter_nav_bills")
+                                    )
                                 }
-                                NavigationBarItem(
-                                    selected = selectedTab == RenterNavTab.METER,
-                                    onClick = { selectedTab = RenterNavTab.METER },
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (pendingOrRejectedCount > 0) {
-                                                    Badge(containerColor = AccentBlue, contentColor = Color.White) {
-                                                        Text("$pendingOrRejectedCount", fontSize = 9.sp)
-                                                    }
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.ElectricMeter, contentDescription = "Meter")
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = if (isHindi) "मीटर" else "Meter",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    ),
-                                    modifier = Modifier.testTag("renter_nav_meter")
-                                )
-
-                                val unpaidBillsCount = portalState.bills.count { it.status != "PAID" }
-                                NavigationBarItem(
-                                    selected = selectedTab == RenterNavTab.BILLS,
-                                    onClick = { selectedTab = RenterNavTab.BILLS },
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (unpaidBillsCount > 0) {
-                                                    Badge(containerColor = RentDueRed, contentColor = Color.White) {
-                                                        Text("$unpaidBillsCount", fontSize = 9.sp)
-                                                    }
-                                                }
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.ReceiptLong, contentDescription = "Bills")
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = if (isHindi) "बिल व रसीद" else "Bills",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    ),
-                                    modifier = Modifier.testTag("renter_nav_bills")
-                                )
                             }
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                when {
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useNavRail) {
+                        NavigationRail(
+                            containerColor = colors.surfaceCard,
+                            contentColor = colors.textPrimary,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .testTag("renter_bottom_nav")
+                        ) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            NavigationRailItem(
+                                selected = selectedTab == RenterNavTab.HOME,
+                                onClick = { selectedTab = RenterNavTab.HOME },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                label = { Text(if (isHindi) "होम" else "Home", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
+                                ),
+                                modifier = Modifier.testTag("renter_nav_home")
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == RenterNavTab.METER,
+                                onClick = { selectedTab = RenterNavTab.METER },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (pendingOrRejectedCount > 0) {
+                                                Badge(containerColor = colors.accentBlue, contentColor = Color.White) {
+                                                    Text("$pendingOrRejectedCount", fontSize = 9.sp)
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ElectricMeter, contentDescription = "Meter")
+                                    }
+                                },
+                                label = { Text(if (isHindi) "मीटर" else "Meter", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
+                                ),
+                                modifier = Modifier.testTag("renter_nav_meter")
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == RenterNavTab.BILLS,
+                                onClick = { selectedTab = RenterNavTab.BILLS },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unpaidBillsCount > 0) {
+                                                Badge(containerColor = colors.rentDueText, contentColor = Color.White) {
+                                                    Text("$unpaidBillsCount", fontSize = 9.sp)
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ReceiptLong, contentDescription = "Bills")
+                                    }
+                                },
+                                label = { Text(if (isHindi) "बिल" else "Bills", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
+                                ),
+                                modifier = Modifier.testTag("renter_nav_bills")
+                            )
+                        }
+                        VerticalDivider(color = colors.borderLight, thickness = 1.dp)
+                    }
+
+                    AdaptiveContentContainer(
+                        maxWidth = 840.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        when {
+                    showNearbyRooms -> {
+                        NearbyRoomsScreen(
+                            properties = nearbyProperties,
+                            isLoading = isSearchingNearby,
+                            errorMessage = nearbySearchError,
+                            hasSearched = hasSearchedNearby,
+                            isGuest = currentUser?.isGuest == true,
+                            isLinkedActive = isActiveLink,
+                            selectedLanguage = selectedLanguage,
+                            onSearch = { lat, lng, radius, query ->
+                                viewModel.searchNearbyVacantRooms(
+                                    userLat = lat,
+                                    userLng = lng,
+                                    radiusKm = radius,
+                                    queryText = query
+                                )
+                            },
+                            onBack = { showNearbyRooms = false },
+                            onGoToCodeConnect = if (!isActiveLink) {
+                                { showNearbyRooms = false }
+                            } else null
+                        )
+                    }
+
+                    showRenterComms && isActiveLink -> {
+                        RenterCommsScreen(
+                            notices = portalState.notices,
+                            issues = portalState.myIssues,
+                            ownerName = effectiveOwner,
+                            ownerUid = linkInfo?.ownerUid.orEmpty(),
+                            initialTab = renterCommsInitialTab,
+                            isActionLoading = isCommsActionLoading,
+                            selectedLanguage = selectedLanguage,
+                            onMarkNoticesSeen = { viewModel.markRenterNoticesSeen() },
+                            onBack = { showRenterComms = false },
+                            onRaiseIssue = { category, urgency, title, desc, photoUri, onRes ->
+                                viewModel.submitTenantIssue(
+                                    category = category,
+                                    urgency = urgency,
+                                    title = title,
+                                    description = desc,
+                                    photoUri = photoUri,
+                                    onResult = onRes
+                                )
+                            },
+                            onCancelOpenIssue = { ownerUidParam, issueId, onRes ->
+                                viewModel.deleteTenantIssue(ownerUidParam, issueId, onRes)
+                            }
+                        )
+                    }
+
                     isActiveLink -> {
                         when (selectedTab) {
                             RenterNavTab.HOME -> RenterHomeTab(
@@ -318,8 +511,18 @@ fun RenterPortalScreen(
                                 roomNumber = effectiveRoom,
                                 ownerName = effectiveOwner,
                                 isKycComplete = isKycComplete,
+                                unreadNoticeCount = unreadNoticeCount,
                                 isHindi = isHindi,
                                 onOpenKycDialog = { showRenterProfileDialog = true },
+                                onOpenAgreement = { showRenterAgreementDialog = true },
+                                onOpenNotices = {
+                                    renterCommsInitialTab = 0
+                                    showRenterComms = true
+                                },
+                                onOpenIssues = {
+                                    renterCommsInitialTab = 1
+                                    showRenterComms = true
+                                },
                                 onGoToMeterTab = { selectedTab = RenterNavTab.METER },
                                 onGoToBillsTab = { selectedTab = RenterNavTab.BILLS },
                                 onPayViaUpi = { amount ->
@@ -436,13 +639,16 @@ fun RenterPortalScreen(
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
                             },
+                            onExploreNearbyRooms = { showNearbyRooms = true },
                             onSignOutForGoogleLogin = { viewModel.signOut() }
                         )
                     }
                 }
             }
         }
+        }
     }
+}
 
     if (showRenterProfileDialog) {
         RenterKycDialog(
@@ -461,6 +667,22 @@ fun RenterPortalScreen(
                         showRenterProfileDialog = false
                     }
                 }
+            }
+        )
+    }
+
+    if (showRenterAgreementDialog) {
+        RentAgreementDialog(
+            isOwnerMode = false,
+            renterName = effectiveName,
+            roomNumber = effectiveRoom,
+            renterEntity = linkedRenter,
+            agreement = portalState.rentAgreement,
+            isRenterActionLoading = isCommsActionLoading,
+            selectedLanguage = selectedLanguage,
+            onDismiss = { showRenterAgreementDialog = false },
+            onAcknowledgeAgreement = { onRes ->
+                viewModel.acknowledgeMyRentAgreement(onRes)
             }
         )
     }
@@ -546,8 +768,8 @@ fun RenterPortalScreen(
     if (showUnlinkConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showUnlinkConfirmDialog = false },
-            containerColor = colors.surfaceCard,
-            shape = RoundedCornerShape(18.dp),
+            containerColor = colors.dialogBg,
+            shape = RoundedCornerShape(22.dp),
             title = {
                 Text(
                     text = if (isHindi) "प्रॉपर्टी से अलग हों?" else "Leave / Unlink Property?",
@@ -609,61 +831,58 @@ private fun RenterPortalTopBar(
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                RenterAvatarView(
-                    photoUrl = renterPhotoUrl,
-                    size = 48.dp,
-                    emojiFontSize = 24.sp,
-                    borderColor = AccentBlue,
-                    borderWidth = 2.dp,
-                    modifier = Modifier
-                        .clickable(onClick = onAvatarClick)
-                        .testTag("renter_drawer_avatar_btn")
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    RenterAvatarView(
+                        photoUrl = renterPhotoUrl,
+                        size = 48.dp,
+                        emojiFontSize = 24.sp,
+                        borderColor = colors.accentBlue,
+                        borderWidth = 2.dp,
+                        modifier = Modifier
+                            .clickable(onClick = onAvatarClick)
+                            .testTag("renter_drawer_avatar_btn")
+                    )
 
-                Column {
-                    Text(
-                        text = renterName,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = if (isActiveLink && roomNumber.isNotBlank()) {
-                            "Room $roomNumber • ${ownerName.ifBlank { if (isHindi) "मकान मालिक" else "Owner" }}"
-                        } else {
-                            if (isHindi) "किरायेदार पोर्टल (Renter Portal)" else "Renter Portal"
-                        },
-                        fontSize = 12.sp,
-                        color = colors.textMuted
-                    )
+                    Column {
+                        Text(
+                            text = renterName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = if (isActiveLink && roomNumber.isNotBlank()) {
+                                "Room $roomNumber • ${ownerName.ifBlank { if (isHindi) "मकान मालिक" else "Owner" }}"
+                            } else {
+                                if (isHindi) "किरायेदार पोर्टल (Renter Portal)" else "Renter Portal"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                    }
                 }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isActiveLink) RentPaidGreen.copy(alpha = 0.14f) else AccentBlue.copy(alpha = 0.14f)
-            ) {
-                Text(
+                AppStatusPill(
                     text = if (isActiveLink) (if (isHindi) "सक्रिय" else "ACTIVE") else (if (isHindi) "किरायेदार" else "RENTER"),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isActiveLink) RentPaidGreen else AccentBlue,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    backgroundColor = if (isActiveLink) colors.rentPaidBg else colors.advancePurpleBg,
+                    textColor = if (isActiveLink) colors.rentPaidText else colors.accentBlue,
+                    borderColor = if (isActiveLink) colors.rentPaidBorder else colors.advancePurpleBorder
                 )
             }
+            HorizontalDivider(color = colors.borderLight, thickness = 1.dp)
         }
     }
 }
@@ -675,8 +894,12 @@ private fun RenterHomeTab(
     roomNumber: String,
     ownerName: String,
     isKycComplete: Boolean,
+    unreadNoticeCount: Int,
     isHindi: Boolean,
     onOpenKycDialog: () -> Unit,
+    onOpenAgreement: () -> Unit,
+    onOpenNotices: () -> Unit,
+    onOpenIssues: () -> Unit,
     onGoToMeterTab: () -> Unit,
     onGoToBillsTab: () -> Unit,
     onPayViaUpi: (Double) -> Unit
@@ -706,103 +929,98 @@ private fun RenterHomeTab(
             .testTag("renter_home_tab"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Balance Card
+        // Hero Balance Card (Eye-safe AppTheme surface)
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+            border = BorderStroke(
+                1.dp,
+                if (currentDue > 0) colors.rentDueBorder else colors.rentPaidBorder
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
-                        )
-                    )
-                    .padding(18.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = if (isHindi) "वर्तमान कुल बकाया" else "Current Rent & Utility Due",
-                                fontSize = 12.sp,
-                                color = Color(0xFF94A3B8)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "₹${"%.0f".format(currentDue)}",
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (currentDue > 0) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (currentDue > 0) RentDueRed.copy(alpha = 0.22f) else RentPaidGreen.copy(alpha = 0.22f)
-                        ) {
-                            Text(
-                                text = if (currentDue > 0) {
-                                    if (isHindi) "भुगतान बाकी" else "DUE"
-                                } else {
-                                    if (isHindi) "सब जमा है" else "ALL PAID"
-                                },
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (currentDue > 0) Color(0xFFFCA5A5) else Color(0xFF6EE7B7),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column {
                         Text(
-                            text = if (isHindi) "कमरा: $roomNumber" else "Room $roomNumber",
-                            fontSize = 12.5.sp,
-                            color = Color(0xFFCBD5E1),
-                            fontWeight = FontWeight.SemiBold
+                            text = if (isHindi) "वर्तमान कुल बकाया" else "Current Rent & Utility Due",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textMuted
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isHindi) "मालिक: $ownerName" else "Owner: $ownerName",
-                            fontSize = 12.5.sp,
-                            color = Color(0xFFCBD5E1),
-                            fontWeight = FontWeight.SemiBold
+                            text = "₹${"%.0f".format(currentDue)}",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (currentDue > 0) colors.rentDueText else colors.rentPaidText
                         )
                     }
 
-                    if (currentDue > 0) {
-                        Button(
-                            onClick = { onPayViaUpi(currentDue) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RentPaidGreen,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("renter_pay_upi_btn")
-                        ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (portalState.ownerUpiId.isNotBlank()) {
-                                    if (isHindi) "UPI से भुगतान करें (₹${"%.0f".format(currentDue)})" else "Pay ₹${"%.0f".format(currentDue)} via UPI"
-                                } else {
-                                    if (isHindi) "UPI भुगतान देखें" else "Pay via UPI"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    AppStatusPill(
+                        text = if (currentDue > 0) {
+                            if (isHindi) "भुगतान बाकी" else "DUE"
+                        } else {
+                            if (isHindi) "सब जमा है" else "ALL PAID"
+                        },
+                        backgroundColor = if (currentDue > 0) colors.rentDueBg else colors.rentPaidBg,
+                        textColor = if (currentDue > 0) colors.rentDueText else colors.rentPaidText,
+                        borderColor = if (currentDue > 0) colors.rentDueBorder else colors.rentPaidBorder
+                    )
+                }
+
+                HorizontalDivider(color = colors.borderLight)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isHindi) "कमरा: $roomNumber" else "Room $roomNumber",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (isHindi) "मालिक: $ownerName" else "Owner: $ownerName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (currentDue > 0) {
+                    Button(
+                        onClick = { onPayViaUpi(currentDue) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.brandPrimary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("renter_pay_upi_btn")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (portalState.ownerUpiId.isNotBlank()) {
+                                if (isHindi) "UPI से भुगतान करें (₹${"%.0f".format(currentDue)})" else "Pay ₹${"%.0f".format(currentDue)} via UPI"
+                            } else {
+                                if (isHindi) "UPI भुगतान देखें" else "Pay via UPI"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -812,10 +1030,12 @@ private fun RenterHomeTab(
         if (pendingSubmissions.isNotEmpty()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                color = colors.powerAmberBg,
+                border = BorderStroke(1.dp, colors.powerAmberBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onGoToMeterTab)
             ) {
                 Row(
@@ -823,14 +1043,14 @@ private fun RenterHomeTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.PendingActions, contentDescription = null, tint = Color(0xFFF59E0B))
+                    Icon(Icons.Default.PendingActions, contentDescription = null, tint = colors.powerAmberText)
                     Text(
                         text = if (isHindi) {
                             "${pendingSubmissions.size} मीटर रीडिंग मालिक की मंज़ूरी के लिए लंबित है"
                         } else {
                             "${pendingSubmissions.size} meter reading pending owner approval"
                         },
-                        fontSize = 12.5.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary,
                         modifier = Modifier.weight(1f)
@@ -841,10 +1061,12 @@ private fun RenterHomeTab(
         } else if (rejectedSubmission != null) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = RentDueRed.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, RentDueRed.copy(alpha = 0.4f)),
+                color = colors.rentDueBg,
+                border = BorderStroke(1.dp, colors.rentDueBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onGoToMeterTab)
             ) {
                 Row(
@@ -852,16 +1074,16 @@ private fun RenterHomeTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = RentDueRed)
+                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = colors.rentDueText)
                     Text(
                         text = if (isHindi) {
                             "आपकी ${rejectedSubmission.billMonthYear} मीटर रीडिंग अस्वीकार हुई — दोबारा भेजने के लिए टैप करें"
                         } else {
                             "Your ${rejectedSubmission.billMonthYear} meter reading was rejected — tap to resubmit"
                         },
-                        fontSize = 12.5.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = RentDueRed,
+                        color = colors.rentDueText,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -873,8 +1095,8 @@ private fun RenterHomeTab(
             if (!isKycComplete) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                    color = colors.powerAmberBg,
+                    border = BorderStroke(1.dp, colors.powerAmberBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
@@ -891,32 +1113,32 @@ private fun RenterHomeTab(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFF59E0B).copy(alpha = 0.2f)),
+                                .background(colors.powerAmberText.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Badge, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Badge, contentDescription = null, tint = colors.powerAmberText, modifier = Modifier.size(20.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isHindi) "KYC अधूरा — आधार व पता अपलोड करें" else "KYC Pending — Upload Aadhaar & Address",
-                                fontSize = 13.sp,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textPrimary
                             )
                             Text(
                                 text = if (isHindi) "मालिक के रिकॉर्ड में स्वतः सिंक करने के लिए टैप करें" else "Tap to fill & sync directly with your owner",
-                                fontSize = 11.5.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = "Open KYC", tint = Color(0xFFD97706))
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Open KYC", tint = colors.powerAmberText)
                     }
                 }
             } else {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = RentPaidGreen.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, RentPaidGreen.copy(alpha = 0.35f)),
+                    color = colors.rentPaidBg,
+                    border = BorderStroke(1.dp, colors.rentPaidBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
@@ -929,15 +1151,15 @@ private fun RenterHomeTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = RentPaidGreen, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = colors.rentPaidText, modifier = Modifier.size(20.dp))
                         Text(
-                            text = if (isHindi) "KYC दस्तावेज़ पूर्ण ✓ — देखने या बदलने के लिए टैप करें" else "KYC Documents Complete ✓ — Tap to View / Edit",
-                            fontSize = 12.sp,
+                            text = if (isHindi) "KYC दस्तावेज़ पूर्ण — देखने या बदलने के लिए टैप करें" else "KYC Documents Complete — Tap to View / Edit",
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        Icon(Icons.Default.ChevronRight, contentDescription = "View KYC", tint = RentPaidGreen)
+                        Icon(Icons.Default.ChevronRight, contentDescription = "View KYC", tint = colors.rentPaidText)
                     }
                 }
             }
@@ -984,6 +1206,56 @@ private fun RenterHomeTab(
             )
         }
 
+        // Unread Owner Notice Banner
+        val latestNotice = portalState.notices.firstOrNull()
+        if (latestNotice != null && (unreadNoticeCount > 0 || latestNotice.priority == "URGENT")) {
+            val isUrgentNotice = latestNotice.priority == "URGENT"
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isUrgentNotice) colors.rentDueBg else colors.advancePurpleBg,
+                border = BorderStroke(1.dp, if (isUrgentNotice) colors.rentDueBorder else colors.advancePurpleBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenNotices)
+                    .testTag("renter_home_notice_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Campaign,
+                        contentDescription = null,
+                        tint = if (isUrgentNotice) colors.rentDueText else colors.accentBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (unreadNoticeCount > 0) {
+                                if (isHindi) "नया नोटिस ($unreadNoticeCount): ${latestNotice.title}" else "New Notice ($unreadNoticeCount): ${latestNotice.title}"
+                            } else {
+                                latestNotice.title
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = latestNotice.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                            maxLines = 2
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textMuted)
+                }
+            }
+        }
+
         // Prominent Submit Meter CTA
         Button(
             onClick = onGoToMeterTab,
@@ -1001,6 +1273,136 @@ private fun RenterHomeTab(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        // 3-Tile Quick Services Strip: Agreement, Notices, Raise Issue
+        val openIssuesCount = portalState.myIssues.count { it.status != "RESOLVED" }
+        val hasAgreementDoc = portalState.rentAgreement?.hasDocument == true
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = onOpenAgreement,
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, if (hasAgreementDoc) colors.rentPaidBorder else colors.border),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 76.dp)
+                    .testTag("renter_home_agreement_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = null,
+                        tint = if (hasAgreementDoc) colors.rentPaidText else colors.accentBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isHindi) "एग्रीमेंट" else "Agreement",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (hasAgreementDoc) (if (isHindi) "उपलब्ध ✓" else "Ready ✓") else (if (isHindi) "लंबित" else "Pending"),
+                        fontSize = 10.sp,
+                        color = if (hasAgreementDoc) colors.rentPaidText else colors.textMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenNotices,
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, if (unreadNoticeCount > 0) colors.powerAmberBorder else colors.border),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 76.dp)
+                    .testTag("renter_home_notices_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Campaign,
+                        contentDescription = null,
+                        tint = if (unreadNoticeCount > 0) colors.powerAmberText else colors.accentBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isHindi) "नोटिस" else "Notices",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (unreadNoticeCount > 0) {
+                            if (isHindi) "$unreadNoticeCount नए" else "$unreadNoticeCount new"
+                        } else {
+                            "${portalState.notices.size}"
+                        },
+                        fontSize = 10.sp,
+                        color = if (unreadNoticeCount > 0) colors.powerAmberText else colors.textMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenIssues,
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, if (openIssuesCount > 0) colors.powerAmberBorder else colors.border),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 76.dp)
+                    .testTag("renter_home_issues_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ReportProblem,
+                        contentDescription = null,
+                        tint = if (openIssuesCount > 0) colors.powerAmberText else colors.brandPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isHindi) "शिकायत" else "Raise Issue",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (openIssuesCount > 0) {
+                            if (isHindi) "$openIssuesCount खुली" else "$openIssuesCount open"
+                        } else {
+                            if (isHindi) "मदद पाएं" else "Get help"
+                        },
+                        fontSize = 10.sp,
+                        color = if (openIssuesCount > 0) colors.powerAmberText else colors.textMuted,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
         // Latest Bill Preview

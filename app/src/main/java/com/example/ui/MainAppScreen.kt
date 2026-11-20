@@ -1,5 +1,10 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +57,7 @@ fun MainAppScreen(
     val isGoogleDriveEnabled by viewModel.isGoogleDriveSyncEnabled.collectAsStateWithLifecycle()
     val hasDrivePermission by viewModel.hasDrivePermission.collectAsStateWithLifecycle()
     val ownerPropertyCode by viewModel.ownerPropertyCode.collectAsStateWithLifecycle()
+    val ownerPropertyLocation by viewModel.ownerPropertyLocation.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val dailyDueRemindersEnabled by viewModel.dailyDueRemindersEnabled.collectAsStateWithLifecycle()
     val pendingNotificationTarget by viewModel.pendingNotificationTarget.collectAsStateWithLifecycle()
@@ -202,6 +208,12 @@ fun MainAppScreen(
     val pendingMeterSubmissions by viewModel.pendingMeterSubmissions.collectAsStateWithLifecycle()
     val processingMeterSubmissionIds by viewModel.processingMeterSubmissionIds.collectAsStateWithLifecycle()
     val pendingApprovalCount by viewModel.pendingApprovalCount.collectAsStateWithLifecycle()
+    val ownerAgreements by viewModel.ownerAgreements.collectAsStateWithLifecycle()
+    val ownerIssues by viewModel.ownerIssues.collectAsStateWithLifecycle()
+    val ownerNotices by viewModel.ownerNotices.collectAsStateWithLifecycle()
+    val openIssueCount by viewModel.openIssueCount.collectAsStateWithLifecycle()
+    val isAgreementUploading by viewModel.isAgreementUploading.collectAsStateWithLifecycle()
+    val isCommsActionLoading by viewModel.isCommsActionLoading.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncStatus by viewModel.lastSyncStatus.collectAsStateWithLifecycle()
 
@@ -223,6 +235,10 @@ fun MainAppScreen(
     var renterToEdit by remember { mutableStateOf<RenterEntity?>(null) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showPropertyCodeDialog by remember { mutableStateOf(false) }
+    var showPropertyLocationDialog by remember { mutableStateOf(false) }
+    var showOwnerComms by remember { mutableStateOf(false) }
+    var ownerCommsInitialTab by remember { mutableIntStateOf(0) }
+    var agreementDialogRenter by remember { mutableStateOf<RenterEntity?>(null) }
     var showDeleteAccountConfirmDialog by remember { mutableStateOf(false) }
     val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
 
@@ -234,10 +250,12 @@ fun MainAppScreen(
         if (!hasCompletedWelcome || isCheckingAccountRole || userRole == "RENTER") return@LaunchedEffect
         when (pendingNotificationTarget) {
             SystemNotificationHelper.TARGET_OWNER_APPROVE -> {
+                showOwnerComms = false
                 selectedTab = NavigationTab.APPROVE
                 viewModel.clearPendingNotificationTarget()
             }
             SystemNotificationHelper.TARGET_OWNER_RENTERS -> {
+                showOwnerComms = false
                 selectedTab = NavigationTab.RENTERS
                 pendingNotificationRenterId?.let { targetId ->
                     selectedHistoryRenterId = targetId
@@ -245,8 +263,14 @@ fun MainAppScreen(
                 viewModel.clearPendingNotificationTarget()
             }
             SystemNotificationHelper.TARGET_OWNER_REMINDERS -> {
+                showOwnerComms = false
                 selectedTab = NavigationTab.DASHBOARD
                 showNotificationsDialog = true
+                viewModel.clearPendingNotificationTarget()
+            }
+            SystemNotificationHelper.TARGET_OWNER_ISSUES -> {
+                ownerCommsInitialTab = 0
+                showOwnerComms = true
                 viewModel.clearPendingNotificationTarget()
             }
         }
@@ -300,12 +324,15 @@ fun MainAppScreen(
             onOpenDeleteAccount = { showDeleteAccountConfirmDialog = true }
         )
     } else {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = selectedHistoryRenterId == null && !showOwnerComms,
+                drawerContent = {
                 LandlordDrawerSheet(
                     landlordName = landlordName,
                     landlordPhotoUrl = landlordPhotoUrl,
+                    landlordUpiId = landlordUpiId,
                     userEmail = currentUser?.email ?: "",
                     isGuest = currentUser?.isGuest ?: false,
                     isSyncing = isSyncing,
@@ -345,6 +372,17 @@ fun MainAppScreen(
                         }
                         showPropertyCodeDialog = true
                     },
+                    propertyLocation = ownerPropertyLocation,
+                    onOpenPropertyLocation = {
+                        scope.launch { drawerState.close() }
+                        showPropertyLocationDialog = true
+                    },
+                    openIssueCount = openIssueCount,
+                    onOpenComms = { initialTab ->
+                        scope.launch { drawerState.close() }
+                        ownerCommsInitialTab = initialTab
+                        showOwnerComms = true
+                    },
                     onDeleteAccount = {
                         scope.launch { drawerState.close() }
                         showDeleteAccountConfirmDialog = true
@@ -366,187 +404,307 @@ fun MainAppScreen(
                 )
             }
         ) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = colors.background,
-                bottomBar = {
-                    Surface(
-                        color = colors.surfaceCard,
-                        shadowElevation = 8.dp
-                    ) {
-                        Column {
-                            HorizontalDivider(color = colors.border, thickness = 1.dp)
-                            NavigationBar(
-                                containerColor = colors.surfaceCard,
-                                contentColor = colors.textPrimary,
-                                tonalElevation = 0.dp,
-                                windowInsets = WindowInsets.navigationBars,
-                                modifier = Modifier
-                                    .testTag("bottom_navigation_bar")
-                            ) {
-                                NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.DASHBOARD,
-                                    onClick = { selectedTab = NavigationTab.DASHBOARD },
-                                    icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
-                                    label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
-                                )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background)
+            ) {
+                val isExpandedLayout = maxWidth >= 600.dp
 
-                                NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.RENTERS,
-                                    onClick = { selectedTab = NavigationTab.RENTERS },
-                                    icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
-                                    label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (isExpandedLayout) {
+                        NavigationRail(
+                            containerColor = colors.surfaceCard,
+                            contentColor = colors.textPrimary,
+                            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .testTag("navigation_rail")
+                        ) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            NavigationRailItem(
+                                selected = selectedTab == NavigationTab.DASHBOARD,
+                                onClick = { selectedTab = NavigationTab.DASHBOARD },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
+                                label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
                                 )
-
-                                NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.BILLS,
-                                    onClick = { selectedTab = NavigationTab.BILLS },
-                                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
-                                    label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == NavigationTab.RENTERS,
+                                onClick = { selectedTab = NavigationTab.RENTERS },
+                                icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
+                                label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
                                 )
-
-                                NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.APPROVE,
-                                    onClick = { selectedTab = NavigationTab.APPROVE },
-                                    modifier = Modifier.testTag("bottom_nav_approve"),
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (pendingApprovalCount > 0) {
-                                                    Badge(
-                                                        containerColor = Color(0xFFDC2626),
-                                                        contentColor = Color.White
-                                                    ) {
-                                                        Text(
-                                                            text = if (pendingApprovalCount > 99) "99+" else "$pendingApprovalCount",
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == NavigationTab.BILLS,
+                                onClick = { selectedTab = NavigationTab.BILLS },
+                                icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
+                                label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
+                                )
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == NavigationTab.APPROVE,
+                                onClick = { selectedTab = NavigationTab.APPROVE },
+                                modifier = Modifier.testTag("bottom_nav_approve"),
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (pendingApprovalCount > 0) {
+                                                Badge(
+                                                    containerColor = Color(0xFFDC2626),
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(
+                                                        text = if (pendingApprovalCount > 99) "99+" else "$pendingApprovalCount",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
                                                 }
                                             }
-                                        ) {
-                                            Icon(Icons.Default.FactCheck, contentDescription = "Approve")
                                         }
-                                    },
-                                    label = { Text(if (selectedLanguage == "HI") "मंज़ूरी" else "Approve", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
+                                    ) {
+                                        Icon(Icons.Default.FactCheck, contentDescription = "Approve")
+                                    }
+                                },
+                                label = { Text(if (selectedLanguage == "HI") "मंज़ूरी" else "Approve", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
                                 )
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == NavigationTab.REPORTS,
+                                onClick = { selectedTab = NavigationTab.REPORTS },
+                                icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
+                                label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = colors.navBarSelectedIcon,
+                                    selectedTextColor = colors.navBarSelectedText,
+                                    indicatorColor = colors.navBarIndicator,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
+                                )
+                            )
+                        }
+                        VerticalDivider(color = colors.border, thickness = 1.dp)
+                    }
 
-                                NavigationBarItem(
-                                    selected = selectedTab == NavigationTab.REPORTS,
-                                    onClick = { selectedTab = NavigationTab.REPORTS },
-                                    icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
-                                    label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.navBarSelectedIcon,
-                                        selectedTextColor = colors.navBarSelectedText,
-                                        indicatorColor = colors.navBarIndicator,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
-                                )
+                    Scaffold(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        containerColor = colors.background,
+                        bottomBar = {
+                            if (!isExpandedLayout) {
+                                Surface(
+                                    color = colors.surfaceCard,
+                                    shadowElevation = 8.dp
+                                ) {
+                                    Column {
+                                        HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                        NavigationBar(
+                                            containerColor = colors.surfaceCard,
+                                            contentColor = colors.textPrimary,
+                                            tonalElevation = 0.dp,
+                                            windowInsets = WindowInsets.navigationBars,
+                                            modifier = Modifier
+                                                .testTag("bottom_navigation_bar")
+                                        ) {
+                                            NavigationBarItem(
+                                                selected = selectedTab == NavigationTab.DASHBOARD,
+                                                onClick = { selectedTab = NavigationTab.DASHBOARD },
+                                                icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
+                                                label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = colors.navBarSelectedIcon,
+                                                    selectedTextColor = colors.navBarSelectedText,
+                                                    indicatorColor = colors.navBarIndicator,
+                                                    unselectedIconColor = colors.textMuted,
+                                                    unselectedTextColor = colors.textMuted
+                                                )
+                                            )
+
+                                            NavigationBarItem(
+                                                selected = selectedTab == NavigationTab.RENTERS,
+                                                onClick = { selectedTab = NavigationTab.RENTERS },
+                                                icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
+                                                label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = colors.navBarSelectedIcon,
+                                                    selectedTextColor = colors.navBarSelectedText,
+                                                    indicatorColor = colors.navBarIndicator,
+                                                    unselectedIconColor = colors.textMuted,
+                                                    unselectedTextColor = colors.textMuted
+                                                )
+                                            )
+
+                                            NavigationBarItem(
+                                                selected = selectedTab == NavigationTab.BILLS,
+                                                onClick = { selectedTab = NavigationTab.BILLS },
+                                                icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
+                                                label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = colors.navBarSelectedIcon,
+                                                    selectedTextColor = colors.navBarSelectedText,
+                                                    indicatorColor = colors.navBarIndicator,
+                                                    unselectedIconColor = colors.textMuted,
+                                                    unselectedTextColor = colors.textMuted
+                                                )
+                                            )
+
+                                            NavigationBarItem(
+                                                selected = selectedTab == NavigationTab.APPROVE,
+                                                onClick = { selectedTab = NavigationTab.APPROVE },
+                                                modifier = Modifier.testTag("bottom_nav_approve"),
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (pendingApprovalCount > 0) {
+                                                                Badge(
+                                                                    containerColor = Color(0xFFDC2626),
+                                                                    contentColor = Color.White
+                                                                ) {
+                                                                    Text(
+                                                                        text = if (pendingApprovalCount > 99) "99+" else "$pendingApprovalCount",
+                                                                        fontSize = 9.sp,
+                                                                        fontWeight = FontWeight.Bold
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Default.FactCheck, contentDescription = "Approve")
+                                                    }
+                                                },
+                                                label = { Text(if (selectedLanguage == "HI") "मंज़ूरी" else "Approve", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = colors.navBarSelectedIcon,
+                                                    selectedTextColor = colors.navBarSelectedText,
+                                                    indicatorColor = colors.navBarIndicator,
+                                                    unselectedIconColor = colors.textMuted,
+                                                    unselectedTextColor = colors.textMuted
+                                                )
+                                            )
+
+                                            NavigationBarItem(
+                                                selected = selectedTab == NavigationTab.REPORTS,
+                                                onClick = { selectedTab = NavigationTab.REPORTS },
+                                                icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
+                                                label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = colors.navBarSelectedIcon,
+                                                    selectedTextColor = colors.navBarSelectedText,
+                                                    indicatorColor = colors.navBarIndicator,
+                                                    unselectedIconColor = colors.textMuted,
+                                                    unselectedTextColor = colors.textMuted
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    when (selectedTab) {
-                        NavigationTab.DASHBOARD -> DashboardScreen(
-                            overviewState = overviewState,
-                            renters = renters,
-                            bills = bills,
-                            landlordName = landlordName,
-                            landlordPhotoUrl = landlordPhotoUrl,
-                            landlordUpiId = landlordUpiId,
-                            selectedLanguage = selectedLanguage,
-                            onCollectPaymentClick = {
-                                selectedCollectRenter = null
-                                showCollectPaymentDialog = true
-                            },
-                            onAddBillClick = { showAddBillDialog = true },
-                            onAddRenterClick = {
-                                preSelectedRoomNumberForAdd = null
-                                showAddRenterDialog = true
-                            },
-                            onRenterCollectClick = { renter ->
-                                selectedCollectRenter = renter
-                                showCollectPaymentDialog = true
-                            },
-                            onRenterHistoryClick = { renter ->
-                                selectedHistoryRenterId = renter.id
-                            },
-                            onProfileIconClick = {
-                                scope.launch { drawerState.open() }
-                            },
-                            notificationCount = notificationCount,
-                            onNotificationClick = {
-                                showNotificationsDialog = true
-                            },
-                            hasDrivePermission = hasDrivePermission,
-                            onLinkGoogleDrive = launchDriveConsent
-                        )
+                    ) { innerPadding ->
+                        AdaptiveContentContainer(
+                            maxWidth = 840.dp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            when (selectedTab) {
+                                NavigationTab.DASHBOARD -> DashboardScreen(
+                                    overviewState = overviewState,
+                                    renters = renters,
+                                    bills = bills,
+                                    landlordName = landlordName,
+                                    landlordPhotoUrl = landlordPhotoUrl,
+                                    landlordUpiId = landlordUpiId,
+                                    selectedLanguage = selectedLanguage,
+                                    onCollectPaymentClick = {
+                                        selectedCollectRenter = null
+                                        showCollectPaymentDialog = true
+                                    },
+                                    onAddBillClick = { showAddBillDialog = true },
+                                    onAddRenterClick = {
+                                        preSelectedRoomNumberForAdd = null
+                                        showAddRenterDialog = true
+                                    },
+                                    onRenterCollectClick = { renter ->
+                                        selectedCollectRenter = renter
+                                        showCollectPaymentDialog = true
+                                    },
+                                    onRenterHistoryClick = { renter ->
+                                        selectedHistoryRenterId = renter.id
+                                    },
+                                    onProfileIconClick = {
+                                        scope.launch { drawerState.open() }
+                                    },
+                                    notificationCount = notificationCount,
+                                    onNotificationClick = {
+                                        showNotificationsDialog = true
+                                    },
+                                    hasDrivePermission = hasDrivePermission,
+                                    onLinkGoogleDrive = launchDriveConsent,
+                                    openIssueCount = openIssueCount,
+                                    onOpenComms = if (currentUser?.isGuest != true) {
+                                        { tab ->
+                                            ownerCommsInitialTab = tab
+                                            showOwnerComms = true
+                                        }
+                                    } else null
+                                )
 
-                        NavigationTab.RENTERS -> RentersDirectoryScreen(
-                            renters = renters,
-                            rooms = rooms,
-                            bills = bills,
-                            onAddRenterClick = { roomNum ->
-                                preSelectedRoomNumberForAdd = roomNum
-                                showAddRenterDialog = true
-                            },
-                            onAddRoomClick = {
-                                roomToEdit = null
-                                showAddRoomDialog = true
-                            },
-                            onEditRoomClick = { room ->
-                                roomToEdit = room
-                            },
-                            onCollectClick = { renter ->
-                                selectedCollectRenter = renter
-                                showCollectPaymentDialog = true
-                            },
-                            onHistoryClick = { renter ->
-                                selectedHistoryRenterId = renter.id
-                            }
-                        )
+                                NavigationTab.RENTERS -> RentersDirectoryScreen(
+                                    renters = renters,
+                                    rooms = rooms,
+                                    bills = bills,
+                                    selectedLanguage = selectedLanguage,
+                                    onAddRenterClick = { roomNum ->
+                                        preSelectedRoomNumberForAdd = roomNum
+                                        showAddRenterDialog = true
+                                    },
+                                    onAddRoomClick = {
+                                        roomToEdit = null
+                                        showAddRoomDialog = true
+                                    },
+                                    onEditRoomClick = { room ->
+                                        roomToEdit = room
+                                    },
+                                    onCollectClick = { renter ->
+                                        selectedCollectRenter = renter
+                                        showCollectPaymentDialog = true
+                                    },
+                                    onHistoryClick = { renter ->
+                                        selectedHistoryRenterId = renter.id
+                                    }
+                                )
 
-                        NavigationTab.BILLS -> BillsScreen(
-                            bills = bills,
-                            selectedLanguage = selectedLanguage,
-                            onAddBillClick = { showAddBillDialog = true },
+                                NavigationTab.BILLS -> BillsScreen(
+                                    bills = bills,
+                                    selectedLanguage = selectedLanguage,
+                                    onAddBillClick = { showAddBillDialog = true },
                             onCollectPaymentClick = { renterId ->
                                 val renter = renters.find { it.id == renterId }
                                 if (renter != null) {
@@ -622,7 +780,113 @@ fun MainAppScreen(
                     }
                 }
             }
+                }
+            }
         }
+
+            val activeHistoryRenter = remember(selectedHistoryRenterId, renters) {
+                selectedHistoryRenterId?.let { rId -> renters.find { it.id == rId } }
+            }
+            AnimatedVisibility(
+                visible = activeHistoryRenter != null,
+                enter = fadeIn() + slideInVertically { it / 10 },
+                exit = fadeOut() + slideOutVertically { it / 10 }
+            ) {
+                activeHistoryRenter?.let { liveRenter ->
+                    val renterBills = bills.filter { it.renterId == liveRenter.id }
+                    val renterPayments = payments.filter { it.renterId == liveRenter.id }
+
+                    RenterLedgerScreen(
+                        renter = liveRenter,
+                        bills = renterBills,
+                        payments = renterPayments,
+                        rentAgreement = ownerAgreements[liveRenter.id],
+                        selectedLanguage = selectedLanguage,
+                        onDismiss = { selectedHistoryRenterId = null },
+                        onDeleteTenant = { tenantToDelete ->
+                            viewModel.deleteRenter(tenantToDelete)
+                            selectedHistoryRenterId = null
+                        },
+                        onEditTenant = { tenantToEditItem ->
+                            selectedHistoryRenterId = null
+                            renterToEdit = tenantToEditItem
+                            showAddRenterDialog = true
+                        },
+                        onCollectPayment = { renterToPay ->
+                            selectedCollectRenter = renterToPay
+                            showCollectPaymentDialog = true
+                        },
+                        onAddBill = { renterForBill ->
+                            preSelectedRenterForBill = renterForBill
+                            showAddBillDialog = true
+                        },
+                        onOpenAgreement = {
+                            agreementDialogRenter = liveRenter
+                        },
+                        onSettleDeposit = { renterId, refundAmt, dedAmt, remarks ->
+                            viewModel.settleDepositRefund(renterId, refundAmt, dedAmt, remarks)
+                        },
+                        onUpdateBillMeterPhoto = { billId, newUri ->
+                            viewModel.updateBillMeterPhoto(billId, newUri)
+                        }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showOwnerComms,
+                enter = fadeIn() + slideInVertically { it / 10 },
+                exit = fadeOut() + slideOutVertically { it / 10 }
+            ) {
+                OwnerCommsScreen(
+                    issues = ownerIssues,
+                    notices = ownerNotices,
+                    activeRenters = renters.filter { it.status == "ACTIVE" },
+                    initialTab = ownerCommsInitialTab,
+                    isActionLoading = isCommsActionLoading,
+                    selectedLanguage = selectedLanguage,
+                    onBack = { showOwnerComms = false },
+                    onUpdateIssue = { issueId, status, reply, onRes ->
+                        viewModel.updateTenantIssueStatus(issueId, status, reply, onRes)
+                    },
+                    onSendNotice = { title, message, priority, targetType, targetRenter, onRes ->
+                        viewModel.sendOwnerNotice(title, message, priority, targetType, targetRenter, onRes)
+                    },
+                    onDeleteNotice = { noticeId, onRes ->
+                        viewModel.deleteOwnerNotice(noticeId, onRes)
+                    }
+                )
+            }
+        }
+    }
+
+    agreementDialogRenter?.let { targetRenter ->
+        val liveRenter = renters.find { it.id == targetRenter.id } ?: targetRenter
+        RentAgreementDialog(
+            isOwnerMode = true,
+            renterName = liveRenter.fullName,
+            roomNumber = liveRenter.roomNumber,
+            renterEntity = liveRenter,
+            agreement = ownerAgreements[liveRenter.id],
+            isDriveEnabled = isGoogleDriveEnabled && hasDrivePermission,
+            isUploading = isAgreementUploading,
+            selectedLanguage = selectedLanguage,
+            onDismiss = { agreementDialogRenter = null },
+            onUploadAgreement = { prepared, startDate, endDate, noticePeriod, notes, onRes ->
+                viewModel.uploadRentAgreement(
+                    renter = liveRenter,
+                    prepared = prepared,
+                    startDate = startDate,
+                    endDate = endDate,
+                    noticePeriod = noticePeriod,
+                    notes = notes,
+                    onResult = onRes
+                )
+            },
+            onDeleteAgreement = { onRes ->
+                viewModel.deleteRentAgreement(liveRenter.id, onRes)
+            }
+        )
     }
 
     // --- DIALOG MODALS ---
@@ -632,12 +896,38 @@ fun MainAppScreen(
             currentName = landlordName,
             currentPhotoUrl = landlordPhotoUrl,
             currentUpiId = landlordUpiId,
+            propertyLocation = ownerPropertyLocation,
             selectedLanguage = selectedLanguage,
             onDismiss = { showProfileDialog = false },
+            onOpenPropertyLocation = {
+                showProfileDialog = false
+                showPropertyLocationDialog = true
+            },
             onSaveProfile = { newName, newPhotoUrl, newUpiId ->
                 viewModel.updateLandlordProfile(newName, newPhotoUrl)
                 viewModel.updateLandlordUpiId(newUpiId)
                 showProfileDialog = false
+            }
+        )
+    }
+
+    if (showPropertyLocationDialog) {
+        PropertyLocationDialog(
+            currentLocation = ownerPropertyLocation,
+            ownerName = landlordName,
+            selectedLanguage = selectedLanguage,
+            vacantRoomsCount = rooms.count { !it.isOccupied },
+            onDismiss = { showPropertyLocationDialog = false },
+            onSaveLocation = { newLocation ->
+                viewModel.updateOwnerPropertyLocation(newLocation) { synced, _ ->
+                    val toastMsg = if (selectedLanguage == "HI") {
+                        if (synced) "प्रॉपर्टी लोकेशन व सेटिंग्स सेव हो गई!" else "लोकेशन लोकली सेव हो गई (क्लाउड सिंक लंबित)"
+                    } else {
+                        if (synced) "Property location & listing settings saved!" else "Location saved locally (cloud sync pending)"
+                    }
+                    android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                showPropertyLocationDialog = false
             }
         )
     }
@@ -833,44 +1123,7 @@ fun MainAppScreen(
         )
     }
 
-    selectedHistoryRenterId?.let { rId ->
-        val liveRenter = renters.find { it.id == rId }
-        if (liveRenter != null) {
-            val renterBills = bills.filter { it.renterId == liveRenter.id }
-            val renterPayments = payments.filter { it.renterId == liveRenter.id }
-
-            RenterHistoryDialog(
-                renter = liveRenter,
-                bills = renterBills,
-                payments = renterPayments,
-                selectedLanguage = selectedLanguage,
-                onDismiss = { selectedHistoryRenterId = null },
-                onDeleteTenant = { tenantToDelete ->
-                    viewModel.deleteRenter(tenantToDelete)
-                    selectedHistoryRenterId = null
-                },
-                onEditTenant = { tenantToEditItem ->
-                    selectedHistoryRenterId = null
-                    renterToEdit = tenantToEditItem
-                    showAddRenterDialog = true
-                },
-                onCollectPayment = { renterToPay ->
-                    selectedCollectRenter = renterToPay
-                    showCollectPaymentDialog = true
-                },
-                onAddBill = { renterForBill ->
-                    preSelectedRenterForBill = renterForBill
-                    showAddBillDialog = true
-                },
-                onSettleDeposit = { renterId, refundAmt, dedAmt, remarks ->
-                    viewModel.settleDepositRefund(renterId, refundAmt, dedAmt, remarks)
-                },
-                onUpdateBillMeterPhoto = { billId, newUri ->
-                    viewModel.updateBillMeterPhoto(billId, newUri)
-                }
-            )
-        }
-    }
+    // RenterLedgerScreen rendered directly inside Owner Box overlay above
 
     if (showNotificationsDialog) {
         NotificationsDialog(

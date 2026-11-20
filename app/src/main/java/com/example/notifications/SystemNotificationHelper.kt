@@ -17,7 +17,9 @@ import com.example.data.AppPreferences
 import com.example.data.model.BillEntity
 import com.example.data.model.JoinRequestItem
 import com.example.data.model.MeterSubmissionItem
+import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.PaymentLogEntity
+import com.example.data.model.TenantIssueItem
 import com.example.ui.components.AppNotificationItem
 
 enum class RenterWarningLevel {
@@ -48,10 +50,14 @@ object SystemNotificationHelper {
     const val TARGET_OWNER_APPROVE = "OWNER_APPROVE"
     const val TARGET_OWNER_RENTERS = "OWNER_RENTERS"
     const val TARGET_OWNER_REMINDERS = "OWNER_REMINDERS"
+    const val TARGET_OWNER_ISSUES = "OWNER_ISSUES"
 
     const val TARGET_RENTER_HOME = "RENTER_HOME"
     const val TARGET_RENTER_METER = "RENTER_METER"
     const val TARGET_RENTER_BILLS = "RENTER_BILLS"
+    const val TARGET_RENTER_NOTICES = "RENTER_NOTICES"
+    const val TARGET_RENTER_ISSUES = "RENTER_ISSUES"
+    const val TARGET_RENTER_AGREEMENT = "RENTER_AGREEMENT"
 
     private const val ID_OWNER_DUE_SUMMARY = 91001
     private const val ID_OWNER_UNBILLED_OVERDUE = 91002
@@ -715,5 +721,74 @@ object SystemNotificationHelper {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    fun notifyOwnerNewIssue(context: Context, issue: TenantIssueItem) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val urgentTag = if (issue.isUrgent) {
+            if (hi) " [अति आवश्यक]" else " [URGENT]"
+        } else ""
+        val title = if (hi) {
+            "नई शिकायत • कमरा ${issue.roomNumber}$urgentTag"
+        } else {
+            "New Tenant Issue • Room ${issue.roomNumber}$urgentTag"
+        }
+        val body = "${issue.renterName} (${issue.categoryLabel(hi)}): ${issue.title.ifBlank { issue.description }}"
+        postNotification(
+            context = context,
+            notificationId = 73000 + (issue.issueId.hashCode() and 0x0FFF),
+            channelId = if (issue.isUrgent) CHANNEL_HARD_WARNINGS else CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_OWNER_ISSUES,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
+    }
+
+    fun notifyRenterNewNotice(context: Context, notice: OwnerNoticeItem) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val scopePrefix = if (notice.isPersonal) {
+            if (hi) "व्यक्तिगत सूचना" else "Personal Notice"
+        } else {
+            if (hi) "मालिक की सूचना" else "Owner Notice"
+        }
+        val title = "$scopePrefix • ${notice.title}"
+        val body = notice.message
+        postNotification(
+            context = context,
+            notificationId = 74000 + (notice.noticeId.hashCode() and 0x0FFF),
+            channelId = if (notice.priority.equals("URGENT", ignoreCase = true)) CHANNEL_HARD_WARNINGS else CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_RENTER_NOTICES,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
+    }
+
+    fun notifyRenterIssueUpdated(context: Context, issue: TenantIssueItem) {
+        if (!canPostNotifications(context)) return
+        val hi = isHindi(context)
+        val title = if (hi) {
+            "शिकायत अपडेट • ${issue.statusLabel(true)}"
+        } else {
+            "Issue Update • ${issue.statusLabel(false)}"
+        }
+        val body = if (issue.ownerReply.isNotBlank()) {
+            "${issue.title}: ${issue.ownerReply}"
+        } else {
+            if (hi) "आपकी शिकायत '${issue.title}' अब ${issue.statusLabel(true)} है।"
+            else "Your issue '${issue.title}' is now marked ${issue.statusLabel(false)}."
+        }
+        postNotification(
+            context = context,
+            notificationId = 75000 + (issue.issueId.hashCode() and 0x0FFF),
+            channelId = CHANNEL_REQUESTS,
+            title = title,
+            body = body,
+            target = TARGET_RENTER_ISSUES,
+            priority = NotificationCompat.PRIORITY_HIGH
+        )
     }
 }

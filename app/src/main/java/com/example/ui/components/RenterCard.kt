@@ -98,139 +98,124 @@ fun RenterCard(
             .testTag("renter_card_${renter.id}"),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderLight),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                        colors = if (colors.isDark) {
-                            listOf(Color(0xFF182234), Color(0xFF131C2E))
-                        } else {
-                            listOf(Color(0xFFE4F0F4), Color(0xFFDADDDE))
-                        }
-                    )
-                )
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Left: Avatar Circle + Name & Room Number
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                // Left: Avatar Circle + Name & Room Number
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    // Avatar Box with FinTech gradient (Rose for Due, Blue for Advance, Emerald for Settled)
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(
-                                brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                                    colors = when {
-                                        isDue -> listOf(Color(0xFFF43F5E), Color(0xFFBE123C))
-                                        advanceCredit > 0 -> listOf(Color(0xFF38BDF8), Color(0xFF0284C7))
-                                        else -> listOf(Color(0xFF10B981), Color(0xFF047857))
-                                    }
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = firstChar,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(
-                            text = displayName,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 17.sp,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (colors.isDark) Color(0xFF1E293B) else Color(0xFFCBD5E1),
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            ) {
-                                Text(
-                                    text = displayRoom.uppercase(),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                                )
+                // Avatar Box
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(
+                            color = when {
+                                isDue -> colors.rentDueText
+                                advanceCredit > 0 -> colors.accentBlue
+                                else -> colors.brandPrimary
                             }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = firstChar,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = displayName,
+                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = colors.surfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        ) {
                             Text(
-                                text = "• ${RenterKycUtils.normalizeTenantCategory(renter.tenantCategory)}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accentTeal,
+                                text = displayRoom.uppercase(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                             )
-                            val kycComplete = RenterKycUtils.isRenterKycComplete(renter)
-                            if (!kycComplete) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFF59E0B).copy(alpha = 0.18f),
-                                    modifier = Modifier
-                                        .align(Alignment.CenterVertically)
-                                        .testTag("renter_kyc_pending_badge_${renter.id}")
-                                ) {
-                                    Text(
-                                        text = "KYC Pending",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFD97706),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                    )
-                                }
-                            } else if (renter.linkStatus == "ACTIVE") {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = RentPaidGreen.copy(alpha = 0.16f),
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                ) {
-                                    Text(
-                                        text = "KYC ✓",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = RentPaidGreen,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                    )
-                                }
+                        }
+                        Text(
+                            text = "• ${RenterKycUtils.normalizeTenantCategory(renter.tenantCategory)}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.brandPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                        val kycComplete = RenterKycUtils.isRenterKycComplete(renter)
+                        if (!kycComplete) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colors.powerAmberBg,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("renter_kyc_pending_badge_${renter.id}")
+                            ) {
+                                Text(
+                                    text = "KYC Pending",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.powerAmberText,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                )
+                            }
+                        } else if (renter.linkStatus == "ACTIVE") {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colors.rentPaidBg,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            ) {
+                                Text(
+                                    text = "KYC ✓",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.rentPaidText,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                )
                             }
                         }
                     }
                 }
+            }
 
             // Right: Payment Status & Bill Period Subtext
             Column(
@@ -301,6 +286,5 @@ fun RenterCard(
             }
         }
     }
-}
 }
 
