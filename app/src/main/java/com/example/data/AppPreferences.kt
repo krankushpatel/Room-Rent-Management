@@ -84,6 +84,14 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong(KEY_LAST_SEEN_NOTICE_TS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_SEEN_NOTICE_TS, value).apply()
 
+    fun getLastSeenTimestamp(sectionKey: String): Long {
+        return prefs.getLong("last_seen_ts_$sectionKey", 0L)
+    }
+
+    fun setLastSeenTimestamp(sectionKey: String, timestamp: Long) {
+        prefs.edit().putLong("last_seen_ts_$sectionKey", timestamp).apply()
+    }
+
     fun getPropertyLocation(): PropertyLocationData {
         val latStr = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_LATITUDE, null)
         val lngStr = SecurePrefCrypto.getString(prefs, KEY_PROPERTY_LONGITUDE, null)

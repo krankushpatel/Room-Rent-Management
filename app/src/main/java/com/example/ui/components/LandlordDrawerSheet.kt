@@ -4,37 +4,26 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AddToDrive
+import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.ExitToApp
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -53,7 +42,6 @@ import com.example.data.model.PropertyLocationData
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.RentPaidGreen
 import com.example.ui.theme.Slate800
-import com.example.ui.theme.Slate900
 
 fun getAvatarEmoji(photoUrl: String?): String {
     return when (photoUrl) {
@@ -69,6 +57,15 @@ fun getAvatarEmoji(photoUrl: String?): String {
     }
 }
 
+/**
+ * Clean, streamlined 6-item Owner Navigation Drawer:
+ * 1. Profile & UPI
+ * 2. Property Info (Property Code + Location & Address)
+ * 3. Issues & Notices (Tenant Complaints + Notice Board)
+ * 4. Renters Data (Past Tenants Archive + Export Excel/CSV)
+ * 5. Settings (Language, Theme, Notifications, Backup & Sync, Danger Zone)
+ * 6. Sign Out (pinned at bottom)
+ */
 @Composable
 fun LandlordDrawerSheet(
     landlordName: String,
@@ -76,37 +73,30 @@ fun LandlordDrawerSheet(
     landlordUpiId: String = "",
     userEmail: String,
     isGuest: Boolean = false,
-    isSyncing: Boolean = false,
-    lastSyncStatus: String = "",
-    isGoogleDriveEnabled: Boolean = true,
-    hasDrivePermission: Boolean = false,
-    onToggleGoogleDrive: (Boolean) -> Unit = {},
     selectedLanguage: String,
+    ownerPropertyCode: String = "",
+    propertyLocation: PropertyLocationData = PropertyLocationData(),
+    openIssueCount: Int = 0,
+    hasUnseenComms: Boolean = false,
+    pastTenantsCount: Int = 0,
     currentThemeMode: String = "SYSTEM",
     onThemeModeSelect: (String) -> Unit = {},
     onOpenProfile: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenExportData: () -> Unit = {},
-    onOpenPastTenants: () -> Unit = {},
-    ownerPropertyCode: String = "",
-    onOpenPropertyCode: () -> Unit = {},
-    propertyLocation: PropertyLocationData = PropertyLocationData(),
-    onOpenPropertyLocation: () -> Unit = {},
-    openIssueCount: Int = 0,
+    onOpenPropertyInfo: () -> Unit,
     onOpenComms: (Int) -> Unit = {},
-    onDeleteAccount: () -> Unit = {},
-    onSyncNow: () -> Unit = {},
-    onRestoreNow: () -> Unit = {},
+    onOpenRentersData: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val colors = AppTheme.colors
+    val isHindi = selectedLanguage == "HI"
     val context = LocalContext.current
 
     ModalDrawerSheet(
         drawerContainerColor = colors.surfaceCard,
         drawerTonalElevation = 6.dp,
         modifier = Modifier
-            .width(310.dp)
+            .width(308.dp)
             .fillMaxHeight()
             .testTag("landlord_navigation_drawer")
     ) {
@@ -132,16 +122,15 @@ fun LandlordDrawerSheet(
                         .padding(20.dp)
                 ) {
                     Column {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // Avatar Box
                             Box(
                                 modifier = Modifier
-                                    .size(60.dp)
+                                    .size(58.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFFEF08A))
                                     .border(2.dp, Color.White, CircleShape),
@@ -149,16 +138,18 @@ fun LandlordDrawerSheet(
                             ) {
                                 Text(
                                     text = getAvatarEmoji(landlordPhotoUrl),
-                                    fontSize = 32.sp
+                                    fontSize = 30.sp
                                 )
                             }
 
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = landlordName,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Row(
@@ -173,9 +164,9 @@ fun LandlordDrawerSheet(
                                     )
                                     Text(
                                         text = if (isGuest) {
-                                            if (selectedLanguage == "HI") "अतिथि मोड (Guest)" else "Guest Mode (Local)"
+                                            if (isHindi) "अतिथि मोड (Guest)" else "Guest Mode (Local)"
                                         } else {
-                                            if (selectedLanguage == "HI") "मकान मालिक (Cloud)" else "Landlord Owner"
+                                            if (isHindi) "मकान मालिक (Cloud)" else "Landlord Owner"
                                         },
                                         fontSize = 12.sp,
                                         color = if (isGuest) Color(0xFFFDE047) else Color(0xFF94A3B8),
@@ -194,7 +185,7 @@ fun LandlordDrawerSheet(
                             }
                         }
 
-                        // Persistent UPI ID Quick Pill in Drawer Header
+                        // Persistent UPI ID Quick Copy Pill
                         if (landlordUpiId.isNotBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Surface(
@@ -203,13 +194,13 @@ fun LandlordDrawerSheet(
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Owner UPI ID", landlordUpiId))
                                     Toast.makeText(
                                         context,
-                                        if (selectedLanguage == "HI") "UPI ID कॉपी हो गई!" else "UPI ID copied!",
+                                        if (isHindi) "UPI ID कॉपी हो गई!" else "UPI ID copied!",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color.White.copy(alpha = 0.12f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, RentPaidGreen.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, RentPaidGreen.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("drawer_saved_upi_pill")
@@ -238,7 +229,7 @@ fun LandlordDrawerSheet(
                                     )
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = if (selectedLanguage == "HI") "UPI कॉपी करें" else "Copy UPI",
+                                        contentDescription = if (isHindi) "UPI कॉपी करें" else "Copy UPI",
                                         tint = Color(0xFFCBD5E1),
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -248,41 +239,40 @@ fun LandlordDrawerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Navigation Options List
+                // 5 Main Navigation Options (6th is Sign Out pinned at bottom)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Option 1: Profile (प्रोफाइल)
+                    // 1. Profile & UPI
                     NavigationDrawerItem(
                         icon = {
                             Icon(
                                 imageVector = Icons.Default.AccountCircle,
-                                contentDescription = "Profile",
-                                tint = Color(0xFF8AAAF4)
+                                contentDescription = "Profile & UPI",
+                                tint = colors.accentBlue
                             )
                         },
                         label = {
                             Column {
                                 Text(
-                                    text = if (selectedLanguage == "HI") "प्रोफाइल व UPI ID" else "Profile & UPI ID",
-                                    fontSize = 14.sp,
+                                    text = if (isHindi) "प्रोफाइल व UPI ID" else "Profile & UPI",
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
                                 Text(
                                     text = if (landlordUpiId.isNotBlank()) {
-                                        if (selectedLanguage == "HI") "UPI: $landlordUpiId • बदलें" else "UPI: $landlordUpiId • Edit"
+                                        if (isHindi) "नाम, फोटो व UPI ID अपडेट करें" else "Edit name, avatar & saved UPI"
                                     } else {
-                                        if (selectedLanguage == "HI") "नाम, फोटो व UPI ID जोड़ें" else "Add Name, Avatar & UPI ID"
+                                        if (isHindi) "नाम, फोटो व UPI ID जोड़ें" else "Add name, avatar & UPI ID"
                                     },
                                     fontSize = 11.sp,
-                                    fontWeight = if (landlordUpiId.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (landlordUpiId.isNotBlank()) RentPaidGreen else colors.textMuted,
+                                    color = colors.textMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -290,7 +280,7 @@ fun LandlordDrawerSheet(
                         },
                         selected = false,
                         onClick = onOpenProfile,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = NavigationDrawerItemDefaults.colors(
                             unselectedContainerColor = Color.Transparent
                         ),
@@ -299,398 +289,196 @@ fun LandlordDrawerSheet(
                             .testTag("drawer_option_profile")
                     )
 
-                    // Option 1B: Tenant Issues & Notice Board
-                    if (!isGuest) {
-                        NavigationDrawerItem(
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (openIssueCount > 0) {
-                                            Badge(
-                                                containerColor = Color(0xFFDC2626),
-                                                contentColor = Color.White
-                                            ) {
-                                                Text(
-                                                    text = if (openIssueCount > 99) "99+" else "$openIssueCount",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                    // 2. Property Info (Property Code + Location & Address)
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Apartment,
+                                contentDescription = "Property Info",
+                                tint = colors.brandPrimary
+                            )
+                        },
+                        label = {
+                            val subtitleText = buildString {
+                                if (ownerPropertyCode.isNotBlank()) {
+                                    append(ownerPropertyCode)
+                                    append(" • ")
+                                }
+                                append(
+                                    if (propertyLocation.isConfigured) {
+                                        propertyLocation.city.ifBlank { if (isHindi) "लोकेशन सेव ✓" else "Location saved ✓" }
+                                    } else {
+                                        if (isHindi) "कोड व लोकेशन सेट करें" else "Property code & location"
+                                    }
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (isHindi) "प्रॉपर्टी जानकारी" else "Property Info",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = subtitleText,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (ownerPropertyCode.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (ownerPropertyCode.isNotBlank()) colors.rentPaidText else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = onOpenPropertyInfo,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_property_info")
+                    )
+
+                    // 3. Issues & Notices
+                    NavigationDrawerItem(
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (openIssueCount > 0) {
+                                        Badge(
+                                            containerColor = colors.rentDueText,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(
+                                                text = if (openIssueCount > 99) "99+" else "$openIssueCount",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Campaign,
-                                        contentDescription = "Issues & Notices",
-                                        tint = Color(0xFFF59E0B)
-                                    )
                                 }
-                            },
-                            label = {
-                                Column {
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Campaign,
+                                    contentDescription = "Issues & Notices",
+                                    tint = colors.powerAmberText
+                                )
+                            }
+                        },
+                        label = {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Text(
-                                        text = if (selectedLanguage == "HI") "शिकायतें व नोटिस बोर्ड" else "Issues & Notice Board",
-                                        fontSize = 14.sp,
+                                        text = if (isHindi) "शिकायतें व नोटिस बोर्ड" else "Issues & Notices",
+                                        fontSize = 14.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = colors.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = if (openIssueCount > 0) {
-                                            if (selectedLanguage == "HI") "$openIssueCount खुली शिकायतें • नोटिस भेजें" else "$openIssueCount open issues • Send notices"
-                                        } else {
-                                            if (selectedLanguage == "HI") "किरायेदारों को नोटिस व शिकायत जवाब" else "Tenant complaints & announcements"
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = if (openIssueCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (openIssueCount > 0) Color(0xFFD97706) else colors.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (hasUnseenComms) {
+                                        UnseenGreenDot(size = 8.dp, tag = "drawer_owner_comms_dot")
+                                    }
                                 }
-                            },
-                            selected = false,
-                            onClick = { onOpenComms(0) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = NavigationDrawerItemDefaults.colors(
-                                unselectedContainerColor = Color.Transparent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("drawer_option_comms")
-                        )
-                    }
+                                Text(
+                                    text = if (openIssueCount > 0) {
+                                        if (isHindi) "$openIssueCount खुली शिकायतें • नोटिस भेजें" else "$openIssueCount open issues • Send notices"
+                                    } else {
+                                        if (isHindi) "किरायेदारों के संदेश व शिकायतें" else "Tenant complaints & notices"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = if (openIssueCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (openIssueCount > 0) colors.powerAmberText else colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = { onOpenComms(0) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_comms")
+                    )
 
-                    // Option 2: 8-Digit Property Code (Green Key icon)
+                    // 4. Renters Data (Past Tenants Archive + Export Excel/CSV)
                     NavigationDrawerItem(
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.Key,
-                                contentDescription = "8-Digit Property Code",
-                                tint = RentPaidGreen
+                                imageVector = Icons.Default.FolderShared,
+                                contentDescription = "Renters Data",
+                                tint = colors.advancePurpleText
                             )
                         },
                         label = {
-                            val codeSubtitle = if (ownerPropertyCode.isNotBlank()) {
-                                val spacedCode = ownerPropertyCode.replace("-", " - ")
-                                if (selectedLanguage == "HI") "$spacedCode • कॉपी या बदलें" else "$spacedCode • Copy or Regenerate"
-                            } else {
-                                if (selectedLanguage == "HI") "यूनिक कोड जनरेट करने हेतु टैप करें" else "Tap to generate unique code"
-                            }
                             Column {
                                 Text(
-                                    text = if (selectedLanguage == "HI") "प्रॉपर्टी कोड" else "Property Code",
-                                    fontSize = 14.sp,
+                                    text = if (isHindi) "किरायेदार डेटा" else "Renters Data",
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = codeSubtitle,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (ownerPropertyCode.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (ownerPropertyCode.isNotBlank()) RentPaidGreen else colors.textMuted
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = onOpenPropertyCode,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color.Transparent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drawer_option_property_code")
-                    )
-
-                    // Option 2B: Property Location & Address (GPS + Manual Address)
-                    NavigationDrawerItem(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = "Property Location",
-                                tint = if (propertyLocation.isConfigured) colors.brandPrimary else colors.accentBlue
-                            )
-                        },
-                        label = {
-                            val isHindi = selectedLanguage == "HI"
-                            Column {
-                                Text(
-                                    text = if (isHindi) "प्रॉपर्टी लोकेशन व पता" else "Property Location & Address",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = propertyLocation.drawerSubtitle(isHindi),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (propertyLocation.isConfigured) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (propertyLocation.isConfigured) colors.rentPaidText else colors.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = onOpenPropertyLocation,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color.Transparent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drawer_option_property_location")
-                    )
-
-                    if (!isGuest) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colors.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isSyncing) colors.accentBlue.copy(alpha = 0.6f) else colors.border
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                                .testTag("drawer_option_cloud_sync")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(RentPaidGreen.copy(alpha = 0.15f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSyncing) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = Color(0xFF3B82F6)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.CloudSync,
-                                                contentDescription = "Cloud Sync",
-                                                tint = RentPaidGreen,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "क्लाउड सिंक (Firebase)" else "Cloud Sync",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                        Text(
-                                            text = when {
-                                                isSyncing -> if (selectedLanguage == "HI") "सिंक हो रहा है..." else "Syncing data..."
-                                                lastSyncStatus.isNotBlank() -> lastSyncStatus
-                                                else -> if (selectedLanguage == "HI") "ऑटो-सिंक चालू है" else "Auto-sync active"
-                                            },
-                                            fontSize = 10.5.sp,
-                                            color = colors.textMuted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = onSyncNow,
-                                        enabled = !isSyncing,
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("drawer_sync_now_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Sync,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "सिंक करें" else "Sync Now",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = onRestoreNow,
-                                        enabled = !isSyncing,
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("drawer_restore_now_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "रीस्टोर" else "Restore",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Option: Google Drive Backup & Photo Storage (Drive)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surfaceVariant,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (isGoogleDriveEnabled) colors.accentBlue.copy(alpha = 0.5f) else colors.border
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .testTag("drawer_option_google_drive")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF3B82F6).copy(alpha = 0.15f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.AddToDrive,
-                                            contentDescription = "Google Drive",
-                                            tint = Color(0xFF3B82F6),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Column {
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "गूगल ड्राइव (Drive)" else "Google Drive",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "लिंक टू गूगल ड्राइव (Link to Drive)" else "Link to Google Drive",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isGoogleDriveEnabled) Color(0xFF3B82F6) else colors.textMuted
-                                        )
-                                    }
-                                }
-
-                                Switch(
-                                    checked = isGoogleDriveEnabled,
-                                    onCheckedChange = { checked ->
-                                        onToggleGoogleDrive(checked)
+                                    text = if (isHindi) {
+                                        if (pastTenantsCount > 0) "$pastTenantsCount पुराने किरायेदार व Excel एक्सपोर्ट" else "पुराने किरायेदार व डेटा एक्सपोर्ट"
+                                    } else {
+                                        if (pastTenantsCount > 0) "$pastTenantsCount past tenants & Excel export" else "Past tenants & Export Excel / CSV"
                                     },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = Color(0xFF3B82F6)
-                                    ),
-                                    modifier = Modifier.testTag("drawer_drive_toggle_switch")
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        },
+                        selected = false,
+                        onClick = onOpenRentersData,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawer_option_renters_data")
+                    )
 
-                            if (isGoogleDriveEnabled) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (colors.isDark) Color(0xFF0F172A) else Color(0xFFE0F2FE),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Folder,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0284C7),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = if (selectedLanguage == "HI") "फ़ोल्डर: SmartRentManager (100% सुरक्षित)" else "Folder: SmartRentManager (User-Owned)",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (colors.isDark) Color(0xFF93C5FD) else Color(0xFF0369A1)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Option 2: Settings (सेटिंग्स)
+                    // 5. Settings (Language, Theme, Notifications, Backup & Sync, Danger Zone)
                     NavigationDrawerItem(
                         icon = {
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = "Settings",
-                                tint = Color(0xFF0D9488)
+                                tint = colors.textSecondary
                             )
                         },
                         label = {
                             Column {
                                 Text(
-                                    text = if (selectedLanguage == "HI") "सेटिंग्स (Settings)" else "App Settings",
-                                    fontSize = 14.sp,
+                                    text = if (isHindi) "सेटिंग्स (Settings)" else "Settings",
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
                                 )
                                 Text(
-                                    text = if (selectedLanguage == "HI") "थीम, नाइट मोड व भाषा बदलें" else "Theme, Dark Mode & Language",
+                                    text = if (isHindi) "भाषा, बैकअप, नोटिफिकेशन व अकाउंट" else "Language, backup, alerts & account",
                                     fontSize = 11.sp,
-                                    color = colors.textMuted
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },
                         selected = false,
                         onClick = onOpenSettings,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = NavigationDrawerItemDefaults.colors(
                             unselectedContainerColor = Color.Transparent
                         ),
@@ -699,142 +487,36 @@ fun LandlordDrawerSheet(
                             .testTag("drawer_option_settings")
                     )
 
-                    // Option 3: Export Data (Excel / CSV)
-                    NavigationDrawerItem(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.FileDownload,
-                                contentDescription = "Export Data",
-                                tint = Color(0xFF8AAAF4)
-                            )
-                        },
-                        label = {
-                            Column {
-                                Text(
-                                    text = if (selectedLanguage == "HI") "डेटा एक्सपोर्ट करें (Excel / CSV)" else "Export Data (Excel / CSV)",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = if (selectedLanguage == "HI") "किराएदार, बिल, पेमेंट व खर्चों की रिपोर्ट" else "Download / share financial reports",
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = onOpenExportData,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color.Transparent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drawer_option_export_data")
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                    // Option 4: Past Tenants Archive (पूर्व किरायेदार रिकॉर्ड)
-                    NavigationDrawerItem(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = "Past Data",
-                                tint = Color(0xFF8B5CF6)
-                            )
-                        },
-                        label = {
-                            Column {
-                                Text(
-                                    text = if (selectedLanguage == "HI") "पूर्व किरायेदार रिकॉर्ड (Past Tenants)" else "Past Tenant Archive",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = if (selectedLanguage == "HI") "पुराने किरायदारों का इतिहास देखें" else "View past tenant history & records",
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = onOpenPastTenants,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color.Transparent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drawer_option_past_tenants")
-                    )
-
-                    // Option 5: Delete Account (अकाउंट डिलीट करें)
-                    NavigationDrawerItem(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.DeleteForever,
-                                contentDescription = "Delete Account",
-                                tint = Color(0xFFEF4444)
-                            )
-                        },
-                        label = {
-                            Column {
-                                Text(
-                                    text = if (selectedLanguage == "HI") "अकाउंट डिलीट करें (Delete Account)" else "Delete Account",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFEF4444)
-                                )
-                                Text(
-                                    text = if (selectedLanguage == "HI") "अकाउंट और सारा डेटा हमेशा के लिए हटाएं" else "Permanently delete account & all data",
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = onDeleteAccount,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color(0xFFEF4444).copy(alpha = 0.08f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("drawer_option_delete_account")
-                    )
-
-                    // Quick Theme Toggle Box in Drawer
-                    Spacer(modifier = Modifier.height(2.dp))
+                    // Compact 1-Line Quick Theme Toggle directly below Settings
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = colors.surfaceVariant,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp)
-                            .testTag("drawer_theme_toggle_box")
+                            .testTag("drawer_theme_toggle_bar")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (selectedLanguage == "HI") "थीम मोड:" else "Theme Mode:",
-                                fontSize = 12.sp,
+                                text = if (isHindi) "थीम मोड:" else "Theme Mode:",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textPrimary
                             )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                // Light Button
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 IconButton(
                                     onClick = { onThemeModeSelect("LIGHT") },
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(36.dp)
                                         .background(
                                             if (currentThemeMode == "LIGHT") Color(0xFFF59E0B).copy(alpha = 0.25f) else Color.Transparent,
                                             CircleShape
@@ -843,17 +525,15 @@ fun LandlordDrawerSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.LightMode,
-                                        contentDescription = "Light Theme",
+                                        contentDescription = "Light Mode",
                                         tint = if (currentThemeMode == "LIGHT") Color(0xFFF59E0B) else colors.textMuted,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-
-                                // Dark Button
                                 IconButton(
                                     onClick = { onThemeModeSelect("DARK") },
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(36.dp)
                                         .background(
                                             if (currentThemeMode == "DARK") Color(0xFF818CF8).copy(alpha = 0.25f) else Color.Transparent,
                                             CircleShape
@@ -862,17 +542,15 @@ fun LandlordDrawerSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DarkMode,
-                                        contentDescription = "Dark Theme",
+                                        contentDescription = "Dark Mode",
                                         tint = if (currentThemeMode == "DARK") Color(0xFF818CF8) else colors.textMuted,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-
-                                // System Button
                                 IconButton(
                                     onClick = { onThemeModeSelect("SYSTEM") },
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(36.dp)
                                         .background(
                                             if (currentThemeMode == "SYSTEM") Color(0xFF10B981).copy(alpha = 0.25f) else Color.Transparent,
                                             CircleShape
@@ -883,7 +561,7 @@ fun LandlordDrawerSheet(
                                         imageVector = Icons.Default.Brightness6,
                                         contentDescription = "System Theme",
                                         tint = if (currentThemeMode == "SYSTEM") Color(0xFF10B981) else colors.textMuted,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -892,36 +570,36 @@ fun LandlordDrawerSheet(
                 }
             }
 
-            // Bottom Section: Logout
+            // 6. Bottom Pinned Sign Out
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                HorizontalDivider(color = colors.border)
-                Spacer(modifier = Modifier.height(10.dp))
-
+                HorizontalDivider(color = colors.borderLight)
+                Spacer(modifier = Modifier.height(8.dp))
                 NavigationDrawerItem(
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.ExitToApp,
+                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                             contentDescription = "Sign Out",
-                            tint = Color(0xFFEF4444)
+                            tint = colors.rentDueText
                         )
                     },
                     label = {
                         Text(
-                            text = if (selectedLanguage == "HI") "लॉगआउट (Sign Out)" else "Sign Out Account",
-                            fontSize = 14.sp,
+                            text = if (isHindi) "लॉगआउट (Sign Out)" else "Sign Out",
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFEF4444)
+                            color = colors.rentDueText
                         )
                     },
                     selected = false,
                     onClick = onSignOut,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = NavigationDrawerItemDefaults.colors(
-                        unselectedContainerColor = Color.Transparent
+                        unselectedContainerColor = colors.rentDueBg.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

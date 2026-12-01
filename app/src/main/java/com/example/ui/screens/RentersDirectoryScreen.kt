@@ -2,24 +2,32 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +47,8 @@ fun RentersDirectoryScreen(
     rooms: List<RoomEntity>,
     bills: List<BillEntity> = emptyList(),
     selectedLanguage: String = "EN",
+    initialFilter: String = "ALL",
+    filterSelectionNonce: Int = 0,
     onAddRenterClick: (String?) -> Unit,
     onAddRoomClick: () -> Unit,
     onEditRoomClick: (RoomEntity) -> Unit = {},
@@ -46,7 +56,12 @@ fun RentersDirectoryScreen(
     onHistoryClick: (RenterEntity) -> Unit
 ) {
     val isHindi = selectedLanguage == "HI"
-    var selectedFilter by remember { mutableStateOf("ALL") } // "ALL", "UNPAID", "PAID", "VACANT", "ALL_ROOMS"
+    var selectedFilter by remember { mutableStateOf(initialFilter) } // "ALL", "UNPAID", "PAID", "VACANT", "ALL_ROOMS"
+    var searchQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(initialFilter, filterSelectionNonce) {
+        selectedFilter = initialFilter
+    }
 
     val occupiedRoomNumbers = remember(renters) {
         renters.filter { it.status == "ACTIVE" }.map { it.roomNumber.trim().lowercase() }.toSet()
@@ -66,11 +81,34 @@ fun RentersDirectoryScreen(
     val dueRentersCount = remember(activeRenters) { activeRenters.count { renterHasDue(it) } }
     val settledRentersCount = remember(activeRenters) { activeRenters.count { !renterHasDue(it) } }
 
-    val filteredRenters = remember(activeRenters, selectedFilter) {
-        when (selectedFilter) {
+    val filteredRenters = remember(activeRenters, selectedFilter, searchQuery) {
+        val byFilter = when (selectedFilter) {
             "UNPAID" -> activeRenters.filter { renterHasDue(it) }
             "PAID" -> activeRenters.filter { !renterHasDue(it) }
             else -> activeRenters
+        }
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            byFilter
+        } else {
+            byFilter.filter {
+                it.fullName.contains(query, ignoreCase = true) ||
+                    it.roomNumber.contains(query, ignoreCase = true) ||
+                    it.mobileNumber.contains(query, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredRooms = remember(rooms, vacantRooms, selectedFilter, searchQuery) {
+        val baseRooms = if (selectedFilter == "VACANT") vacantRooms else rooms
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            baseRooms
+        } else {
+            baseRooms.filter {
+                it.roomNumber.contains(query, ignoreCase = true) ||
+                    it.floor.contains(query, ignoreCase = true)
+            }
         }
     }
 
@@ -153,11 +191,82 @@ fun RentersDirectoryScreen(
                 }
             }
 
+            // Compact Search Bar above Filter Chips (~20% slimmer than old Dashboard bar)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = if (isHindi) "खोजें" else "Search",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = if (isHindi) "कमरा / किरायेदार खोजें..." else "Search room / renter...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("search_renters_input"),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(colors.brandPrimary)
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { searchQuery = "" }
+                                .testTag("clear_renters_search_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = if (isHindi) "खोज साफ़ करें" else "Clear search",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Scrollable Filter Chips
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 8.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -300,7 +409,7 @@ fun RentersDirectoryScreen(
 
             // Main List Body
             if (selectedFilter == "VACANT" || selectedFilter == "ALL_ROOMS") {
-                val roomsToDisplay = if (selectedFilter == "VACANT") vacantRooms else rooms
+                val roomsToDisplay = filteredRooms
 
                 if (roomsToDisplay.isEmpty()) {
                     Box(
@@ -311,18 +420,22 @@ fun RentersDirectoryScreen(
                     ) {
                         AppEmptyState(
                             icon = Icons.Default.MeetingRoom,
-                            title = if (selectedFilter == "VACANT") {
+                            title = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "कोई कमरा नहीं मिला" else "No matching rooms found"
+                            } else if (selectedFilter == "VACANT") {
                                 if (isHindi) "सभी कमरे अभी भरे हैं!" else "All rooms are currently occupied"
                             } else {
                                 if (isHindi) "अभी कोई कमरा नहीं जोड़ा गया है" else "No rooms added yet"
                             },
-                            subtitle = if (selectedFilter == "VACANT") {
+                            subtitle = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "दूसरा कमरा नंबर या फ़्लोर खोजकर देखें।" else "Try searching by a different room number or floor."
+                            } else if (selectedFilter == "VACANT") {
                                 if (isHindi) "आप एक नया कमरा जोड़ सकते हैं या 'सभी कमरे' देख सकते हैं।" else "Add another room to your property or view all existing rooms."
                             } else {
                                 if (isHindi) "किराया और बिजली दर सेट करने के लिए अपना पहला कमरा जोड़ें।" else "Add your first room with default monthly rent and utility rates."
                             },
-                            actionLabel = if (isHindi) "+ नया कमरा जोड़ें" else "+ Add New Room",
-                            onActionClick = onAddRoomClick
+                            actionLabel = if (searchQuery.isBlank()) (if (isHindi) "+ नया कमरा जोड़ें" else "+ Add New Room") else null,
+                            onActionClick = if (searchQuery.isBlank()) onAddRoomClick else null
                         )
                     }
                 } else {
@@ -449,18 +562,26 @@ fun RentersDirectoryScreen(
                     ) {
                         AppEmptyState(
                             icon = Icons.Default.People,
-                            title = when (selectedFilter) {
-                                "UNPAID" -> if (isHindi) "कोई बकाया किरायेदार नहीं" else "No Pending Dues"
-                                "PAID" -> if (isHindi) "कोई चुकता किरायेदार नहीं मिला" else "No Settled Renters"
-                                else -> if (isHindi) "अभी कोई किरायेदार नहीं जुड़ा है" else "No Active Renters Yet"
+                            title = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "कोई किरायेदार नहीं मिला" else "No renters found"
+                            } else {
+                                when (selectedFilter) {
+                                    "UNPAID" -> if (isHindi) "कोई बकाया किरायेदार नहीं" else "No Pending Dues"
+                                    "PAID" -> if (isHindi) "कोई चुकता किरायेदार नहीं मिला" else "No Settled Renters"
+                                    else -> if (isHindi) "अभी कोई किरायेदार नहीं जुड़ा है" else "No Active Renters Yet"
+                                }
                             },
-                            subtitle = when (selectedFilter) {
-                                "UNPAID" -> if (isHindi) "सभी किरायेदारों का भुगतान पूरा हो चुका है।" else "Great! All active renters are up to date on payments."
-                                "PAID" -> if (isHindi) "भुगतान दर्ज करने के बाद चुकता किरायेदार यहाँ दिखेंगे।" else "Renters with zero pending balance will appear here."
-                                else -> if (isHindi) "नीचे 'किरायेदार जोड़ें' बटन दबाकर पहला किरायेदार जोड़ें।" else "Tap Add Renter below to assign a room and start tracking rent."
+                            subtitle = if (searchQuery.isNotBlank()) {
+                                if (isHindi) "दूसरा नाम, कमरा नंबर या मोबाइल नंबर खोजकर देखें।" else "Try searching by another name, room number, or phone."
+                            } else {
+                                when (selectedFilter) {
+                                    "UNPAID" -> if (isHindi) "सभी किरायेदारों का भुगतान पूरा हो चुका है।" else "Great! All active renters are up to date on payments."
+                                    "PAID" -> if (isHindi) "भुगतान दर्ज करने के बाद चुकता किरायेदार यहाँ दिखेंगे।" else "Renters with zero pending balance will appear here."
+                                    else -> if (isHindi) "नीचे 'किरायेदार जोड़ें' बटन दबाकर पहला किरायेदार जोड़ें।" else "Tap Add Renter below to assign a room and start tracking rent."
+                                }
                             },
-                            actionLabel = if (selectedFilter == "ALL") (if (isHindi) "+ किरायेदार जोड़ें" else "+ Add Renter") else null,
-                            onActionClick = if (selectedFilter == "ALL") ({ onAddRenterClick(null) }) else null
+                            actionLabel = if (searchQuery.isBlank() && selectedFilter == "ALL") (if (isHindi) "+ किरायेदार जोड़ें" else "+ Add Renter") else null,
+                            onActionClick = if (searchQuery.isBlank() && selectedFilter == "ALL") ({ onAddRenterClick(null) }) else null
                         )
                     }
                 } else {

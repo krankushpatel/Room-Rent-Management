@@ -60,6 +60,85 @@ data class LedgerOverviewState(
     val totalRoomsCount: Int = 0
 )
 
+object UnseenSection {
+    const val OWNER_RENTERS = "owner_renters"
+    const val OWNER_BILLS = "owner_bills"
+    const val OWNER_METER_SUBS = "owner_meter_subs"
+    const val OWNER_JOIN_REQS = "owner_join_reqs"
+    const val OWNER_VACATE_REQS = "owner_vacate_reqs"
+    const val OWNER_ISSUES = "owner_issues"
+    const val OWNER_NOTICES = "owner_notices"
+    const val OWNER_REPORTS_PNL = "owner_reports_pnl"
+    const val OWNER_REPORTS_ELEC = "owner_reports_elec"
+    const val OWNER_REPORTS_PAYMENTS = "owner_reports_payments"
+    const val OWNER_REPORTS_EXPENSES = "owner_reports_expenses"
+
+    const val RENTER_ISSUES = "renter_issues"
+    const val RENTER_AGREEMENT = "renter_agreement"
+    const val RENTER_METER = "renter_meter"
+    const val RENTER_BILLS = "renter_bills"
+
+    val ALL_KEYS = listOf(
+        OWNER_RENTERS,
+        OWNER_BILLS,
+        OWNER_METER_SUBS,
+        OWNER_JOIN_REQS,
+        OWNER_VACATE_REQS,
+        OWNER_ISSUES,
+        OWNER_NOTICES,
+        OWNER_REPORTS_PNL,
+        OWNER_REPORTS_ELEC,
+        OWNER_REPORTS_PAYMENTS,
+        OWNER_REPORTS_EXPENSES,
+        RENTER_ISSUES,
+        RENTER_AGREEMENT,
+        RENTER_METER,
+        RENTER_BILLS
+    )
+}
+
+data class OwnerUnseenState(
+    val hasUnseenRenters: Boolean = false,
+    val hasUnseenBills: Boolean = false,
+    val hasUnseenMeterSubs: Boolean = false,
+    val hasUnseenJoinReqs: Boolean = false,
+    val hasUnseenVacateReqs: Boolean = false,
+    val hasUnseenIssues: Boolean = false,
+    val hasUnseenNotices: Boolean = false,
+    val hasUnseenReportsPnl: Boolean = false,
+    val hasUnseenReportsElectricity: Boolean = false,
+    val hasUnseenReportsPayments: Boolean = false,
+    val hasUnseenReportsExpenses: Boolean = false
+) {
+    val hasUnseenApprovals: Boolean
+        get() = hasUnseenMeterSubs || hasUnseenJoinReqs || hasUnseenVacateReqs
+
+    val hasUnseenDashboardComms: Boolean
+        get() = hasUnseenIssues || hasUnseenNotices
+
+    val hasUnseenReports: Boolean
+        get() = hasUnseenReportsPnl || hasUnseenReportsElectricity || hasUnseenReportsPayments || hasUnseenReportsExpenses
+}
+
+data class RenterUnseenState(
+    val hasUnseenNotices: Boolean = false,
+    val hasUnseenIssues: Boolean = false,
+    val hasUnseenAgreement: Boolean = false,
+    val hasUnseenMeter: Boolean = false,
+    val hasUnseenBills: Boolean = false
+) {
+    val hasUnseenHome: Boolean
+        get() = hasUnseenNotices || hasUnseenIssues || hasUnseenAgreement
+}
+
+private data class OwnerLedgerLatest(
+    val maxRenterId: Long = 0L,
+    val latestBillTs: Long = 0L,
+    val latestElectricityBillTs: Long = 0L,
+    val latestPaymentTs: Long = 0L,
+    val latestExpenseTs: Long = 0L
+)
+
 class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: RentRepository
@@ -141,6 +220,10 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _lastSeenNoticeTimestamp = MutableStateFlow(appPreferences.lastSeenNoticeTimestamp)
     val unreadRenterNoticeCount: StateFlow<Int>
+
+    private val _seenTimestamps = MutableStateFlow(loadInitialSeenTimestamps())
+    val ownerUnseenState: StateFlow<OwnerUnseenState>
+    val renterUnseenState: StateFlow<RenterUnseenState>
 
     private val _isAgreementUploading = MutableStateFlow(false)
     val isAgreementUploading: StateFlow<Boolean> = _isAgreementUploading.asStateFlow()
@@ -237,6 +320,105 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
 
         allPastRenters = repository.allPastRenters
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        val ownerApprovalsLatestFlow = combine(
+            pendingMeterSubmissions,
+            pendingJoinRequests,
+            pendingVacateRequests
+        ) { subs, reqs, vacates ->
+            Triple(
+                subs.maxOfOrNull { it.createdAt } ?: 0L,
+                reqs.maxOfOrNull { it.createdAt } ?: 0L,
+                vacates.maxOfOrNull { it.createdAt } ?: 0L
+            )
+        }
+
+        val ownerCommsLatestFlow = combine(
+            ownerIssues,
+            ownerNotices
+        ) { issues, notices ->
+            Pair(
+                issues.maxOfOrNull { maxOf(it.createdAt, it.updatedAt) } ?: 0L,
+                notices.maxOfOrNull { it.createdAt } ?: 0L
+            )
+        }
+
+        val ownerLedgerLatestFlow = combine(
+            allRenters,
+            allBills,
+            allPayments,
+            allExpenses
+        ) { renters, bills, payments, expenses ->
+            val activeRenters = renters.filter { it.status == "ACTIVE" }
+            OwnerLedgerLatest(
+                maxRenterId = activeRenters.maxOfOrNull { it.id.toLong() } ?: 0L,
+                latestBillTs = bills.maxOfOrNull { it.createdDate } ?: 0L,
+                latestElectricityBillTs = bills.filter { it.electricityUnits > 0.0 || it.electricityCost > 0.0 }
+                    .maxOfOrNull { it.createdDate } ?: 0L,
+                latestPaymentTs = payments.maxOfOrNull { it.paymentDate } ?: 0L,
+                latestExpenseTs = expenses.maxOfOrNull { it.dateMs } ?: 0L
+            )
+        }
+
+        ownerUnseenState = combine(
+            ownerApprovalsLatestFlow,
+            ownerCommsLatestFlow,
+            ownerLedgerLatestFlow,
+            _seenTimestamps
+        ) { approvals, comms, ledger, seen ->
+            val (latestMeterTs, latestJoinTs, latestVacateTs) = approvals
+            val (latestIssueTs, latestNoticeTs) = comms
+            val latestPnlTs = maxOf(ledger.latestPaymentTs, ledger.latestExpenseTs)
+
+            val unseenMeter = latestMeterTs > (seen[UnseenSection.OWNER_METER_SUBS] ?: 0L)
+            val unseenJoin = latestJoinTs > (seen[UnseenSection.OWNER_JOIN_REQS] ?: 0L)
+            val unseenVacate = latestVacateTs > (seen[UnseenSection.OWNER_VACATE_REQS] ?: 0L)
+            val unseenIssues = latestIssueTs > (seen[UnseenSection.OWNER_ISSUES] ?: 0L)
+            val unseenNotices = latestNoticeTs > (seen[UnseenSection.OWNER_NOTICES] ?: 0L)
+            val unseenRenters = ledger.maxRenterId > (seen[UnseenSection.OWNER_RENTERS] ?: 0L)
+            val unseenBills = ledger.latestBillTs > (seen[UnseenSection.OWNER_BILLS] ?: 0L)
+            val unseenPnl = latestPnlTs > (seen[UnseenSection.OWNER_REPORTS_PNL] ?: 0L)
+            val unseenElec = ledger.latestElectricityBillTs > (seen[UnseenSection.OWNER_REPORTS_ELEC] ?: 0L)
+            val unseenPayments = ledger.latestPaymentTs > (seen[UnseenSection.OWNER_REPORTS_PAYMENTS] ?: 0L)
+            val unseenExpenses = ledger.latestExpenseTs > (seen[UnseenSection.OWNER_REPORTS_EXPENSES] ?: 0L)
+
+            OwnerUnseenState(
+                hasUnseenRenters = unseenRenters,
+                hasUnseenBills = unseenBills,
+                hasUnseenMeterSubs = unseenMeter,
+                hasUnseenJoinReqs = unseenJoin,
+                hasUnseenVacateReqs = unseenVacate,
+                hasUnseenIssues = unseenIssues,
+                hasUnseenNotices = unseenNotices,
+                hasUnseenReportsPnl = unseenPnl,
+                hasUnseenReportsElectricity = unseenElec,
+                hasUnseenReportsPayments = unseenPayments,
+                hasUnseenReportsExpenses = unseenExpenses
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OwnerUnseenState())
+
+        renterUnseenState = combine(
+            renterPortalState,
+            _lastSeenNoticeTimestamp,
+            _seenTimestamps
+        ) { state, lastSeenNoticeTs, seen ->
+            val latestNoticeTs = state.notices.maxOfOrNull { it.createdAt } ?: 0L
+            val latestIssueTs = state.myIssues.maxOfOrNull { maxOf(it.createdAt, it.updatedAt) } ?: 0L
+            val latestAgreementTs = state.rentAgreement?.takeIf { it.hasDocument }?.updatedAt ?: 0L
+            val latestMeterTs = state.myMeterSubmissions.maxOfOrNull { maxOf(it.createdAt, it.reviewedAt ?: 0L) } ?: 0L
+            val latestBillsTs = maxOf(
+                state.bills.maxOfOrNull { it.createdDate } ?: 0L,
+                state.payments.maxOfOrNull { it.paymentDate } ?: 0L
+            )
+
+            RenterUnseenState(
+                hasUnseenNotices = latestNoticeTs > lastSeenNoticeTs,
+                hasUnseenIssues = latestIssueTs > (seen[UnseenSection.RENTER_ISSUES] ?: 0L),
+                hasUnseenAgreement = latestAgreementTs > (seen[UnseenSection.RENTER_AGREEMENT] ?: 0L),
+                hasUnseenMeter = latestMeterTs > (seen[UnseenSection.RENTER_METER] ?: 0L),
+                hasUnseenBills = latestBillsTs > (seen[UnseenSection.RENTER_BILLS] ?: 0L)
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RenterUnseenState())
 
         ledgerOverview = combine(allRenters, allBills, allPayments, allRooms) { renters, bills, payments, rooms ->
             val activeRenters = renters.filter { it.status == "ACTIVE" }
@@ -2121,6 +2303,7 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
                 _nearbySearchError.value = null
                 _hasSearchedNearby.value = false
                 _lastSeenNoticeTimestamp.value = 0L
+                _seenTimestamps.value = emptyMap()
                 _isGoogleDriveSyncEnabled.value = false
                 _notificationsEnabled.value = true
                 _dailyDueRemindersEnabled.value = true
@@ -2381,6 +2564,61 @@ class RentViewModel(application: Application) : AndroidViewModel(application) {
             appPreferences.lastSeenNoticeTimestamp = latestTs
             _lastSeenNoticeTimestamp.value = latestTs
         }
+    }
+
+    private fun loadInitialSeenTimestamps(): Map<String, Long> {
+        return UnseenSection.ALL_KEYS.associateWith { key ->
+            appPreferences.getLastSeenTimestamp(key)
+        }
+    }
+
+    private fun updateSeenTimestamp(sectionKey: String, latestValue: Long) {
+        if (latestValue <= 0L) return
+        val current = _seenTimestamps.value[sectionKey] ?: 0L
+        if (latestValue > current) {
+            appPreferences.setLastSeenTimestamp(sectionKey, latestValue)
+            _seenTimestamps.value = _seenTimestamps.value + (sectionKey to latestValue)
+        }
+    }
+
+    fun markOwnerSectionSeen(sectionKey: String) {
+        val latestValue = when (sectionKey) {
+            UnseenSection.OWNER_RENTERS -> allRenters.value
+                .filter { it.status == "ACTIVE" }
+                .maxOfOrNull { it.id.toLong() } ?: 0L
+            UnseenSection.OWNER_BILLS -> allBills.value.maxOfOrNull { it.createdDate } ?: 0L
+            UnseenSection.OWNER_METER_SUBS -> pendingMeterSubmissions.value.maxOfOrNull { it.createdAt } ?: 0L
+            UnseenSection.OWNER_JOIN_REQS -> pendingJoinRequests.value.maxOfOrNull { it.createdAt } ?: 0L
+            UnseenSection.OWNER_VACATE_REQS -> pendingVacateRequests.value.maxOfOrNull { it.createdAt } ?: 0L
+            UnseenSection.OWNER_ISSUES -> ownerIssues.value.maxOfOrNull { maxOf(it.createdAt, it.updatedAt) } ?: 0L
+            UnseenSection.OWNER_NOTICES -> ownerNotices.value.maxOfOrNull { it.createdAt } ?: 0L
+            UnseenSection.OWNER_REPORTS_PNL -> maxOf(
+                allPayments.value.maxOfOrNull { it.paymentDate } ?: 0L,
+                allExpenses.value.maxOfOrNull { it.dateMs } ?: 0L
+            )
+            UnseenSection.OWNER_REPORTS_ELEC -> allBills.value
+                .filter { it.electricityUnits > 0.0 || it.electricityCost > 0.0 }
+                .maxOfOrNull { it.createdDate } ?: 0L
+            UnseenSection.OWNER_REPORTS_PAYMENTS -> allPayments.value.maxOfOrNull { it.paymentDate } ?: 0L
+            UnseenSection.OWNER_REPORTS_EXPENSES -> allExpenses.value.maxOfOrNull { it.dateMs } ?: 0L
+            else -> 0L
+        }
+        updateSeenTimestamp(sectionKey, latestValue)
+    }
+
+    fun markRenterSectionSeen(sectionKey: String) {
+        val state = renterPortalState.value
+        val latestValue = when (sectionKey) {
+            UnseenSection.RENTER_ISSUES -> state.myIssues.maxOfOrNull { maxOf(it.createdAt, it.updatedAt) } ?: 0L
+            UnseenSection.RENTER_AGREEMENT -> state.rentAgreement?.takeIf { it.hasDocument }?.updatedAt ?: 0L
+            UnseenSection.RENTER_METER -> state.myMeterSubmissions.maxOfOrNull { maxOf(it.createdAt, it.reviewedAt ?: 0L) } ?: 0L
+            UnseenSection.RENTER_BILLS -> maxOf(
+                state.bills.maxOfOrNull { it.createdDate } ?: 0L,
+                state.payments.maxOfOrNull { it.paymentDate } ?: 0L
+            )
+            else -> 0L
+        }
+        updateSeenTimestamp(sectionKey, latestValue)
     }
 
     // ==================== RENTER VACATE REQUESTS & LANDLORD ROOM REASSIGNMENT ====================

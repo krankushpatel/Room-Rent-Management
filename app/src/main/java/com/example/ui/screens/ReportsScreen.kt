@@ -40,6 +40,7 @@ import com.example.data.model.RenterEntity
 import com.example.data.model.RoomEntity
 import com.example.ui.components.AppEmptyState
 import com.example.ui.components.AppStatusPill
+import com.example.ui.components.UnseenGreenDot
 import com.example.ui.theme.*
 import com.example.util.ReceiptPdfGenerator
 import com.example.viewmodel.LedgerOverviewState
@@ -59,7 +60,12 @@ fun ReportsScreen(
     selectedLanguage: String = "EN",
     onExportClick: () -> Unit = {},
     onAddExpenseClick: () -> Unit = {},
-    onDeleteExpenseClick: (ExpenseEntity) -> Unit = {}
+    onDeleteExpenseClick: (ExpenseEntity) -> Unit = {},
+    hasUnseenPnl: Boolean = false,
+    hasUnseenElectricity: Boolean = false,
+    hasUnseenPayments: Boolean = false,
+    hasUnseenExpenses: Boolean = false,
+    onSubTabViewed: (Int) -> Unit = {}
 ) {
     val isHindi = selectedLanguage == "HI"
     val colors = AppTheme.colors
@@ -67,6 +73,16 @@ fun ReportsScreen(
 
     // Active sub-tab: 0 = "Net Profit (P&L)", 1 = "Electricity Audit", 2 = "Payment Logs", 3 = "Expenses"
     var selectedSection by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(
+        selectedSection,
+        hasUnseenPnl,
+        hasUnseenElectricity,
+        hasUnseenPayments,
+        hasUnseenExpenses
+    ) {
+        onSubTabViewed(selectedSection)
+    }
     var viewingMeterPhotoBill by remember { mutableStateOf<BillEntity?>(null) }
     var selectedPaymentForDetails by remember { mutableStateOf<PaymentLogEntity?>(null) }
 
@@ -362,11 +378,19 @@ fun ReportsScreen(
                             onClick = { selectedSection = 0 },
                             modifier = Modifier.testTag("reports_tab_pnl"),
                             text = {
-                                Text(
-                                    text = if (isHindi) "शुद्ध मुनाफा (P&L)" else "Net Profit (P&L)",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedSection == 0) FontWeight.Bold else FontWeight.Medium
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "शुद्ध मुनाफा (P&L)" else "Net Profit (P&L)",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selectedSection == 0) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (hasUnseenPnl) {
+                                        UnseenGreenDot(size = 7.dp, tag = "reports_tab_pnl_dot")
+                                    }
+                                }
                             }
                         )
                         Tab(
@@ -374,11 +398,19 @@ fun ReportsScreen(
                             onClick = { selectedSection = 1 },
                             modifier = Modifier.testTag("reports_tab_electricity"),
                             text = {
-                                Text(
-                                    text = if (isHindi) "बिजली हिसाब" else "Electricity Audit",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedSection == 1) FontWeight.Bold else FontWeight.Medium
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "बिजली हिसाब" else "Electricity Audit",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selectedSection == 1) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (hasUnseenElectricity) {
+                                        UnseenGreenDot(size = 7.dp, tag = "reports_tab_elec_dot")
+                                    }
+                                }
                             }
                         )
                         Tab(
@@ -386,11 +418,19 @@ fun ReportsScreen(
                             onClick = { selectedSection = 2 },
                             modifier = Modifier.testTag("reports_tab_logs"),
                             text = {
-                                Text(
-                                    text = if (isHindi) "रसीद लॉग" else "Payment Logs",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedSection == 2) FontWeight.Bold else FontWeight.Medium
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "रसीद लॉग" else "Payment Logs",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selectedSection == 2) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (hasUnseenPayments) {
+                                        UnseenGreenDot(size = 7.dp, tag = "reports_tab_logs_dot")
+                                    }
+                                }
                             }
                         )
                         Tab(
@@ -398,11 +438,19 @@ fun ReportsScreen(
                             onClick = { selectedSection = 3 },
                             modifier = Modifier.testTag("reports_tab_expenses"),
                             text = {
-                                Text(
-                                    text = if (isHindi) "प्रॉपर्टी खर्चे" else "Expenses",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedSection == 3) FontWeight.Bold else FontWeight.Medium
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isHindi) "प्रॉपर्टी खर्चे" else "Expenses",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selectedSection == 3) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (hasUnseenExpenses) {
+                                        UnseenGreenDot(size = 7.dp, tag = "reports_tab_expenses_dot")
+                                    }
+                                }
                             }
                         )
                     }

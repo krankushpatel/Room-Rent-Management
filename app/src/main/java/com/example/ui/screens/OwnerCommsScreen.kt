@@ -37,6 +37,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.RenterEntity
 import com.example.data.model.TenantIssueItem
+import com.example.ui.components.UnseenGreenDot
 import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.AppTheme
 import com.example.util.PropertyLocationUtils
@@ -56,7 +57,11 @@ fun OwnerCommsScreen(
     onBack: () -> Unit,
     onUpdateIssue: (issueId: String, status: String, reply: String, onResult: (Boolean, String) -> Unit) -> Unit,
     onSendNotice: (title: String, message: String, priority: String, targetType: String, targetRenter: RenterEntity?, onResult: (Boolean, String) -> Unit) -> Unit,
-    onDeleteNotice: (noticeId: String, onResult: (Boolean, String) -> Unit) -> Unit
+    onDeleteNotice: (noticeId: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    hasUnseenIssues: Boolean = false,
+    hasUnseenNotices: Boolean = false,
+    onMarkIssuesSeen: () -> Unit = {},
+    onMarkNoticesSeen: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -68,6 +73,14 @@ fun OwnerCommsScreen(
     var issueFilter by remember { mutableStateOf("ALL") } // ALL, OPEN, IN_PROGRESS, RESOLVED
     var showSendNoticeDialog by remember { mutableStateOf(false) }
     var previewPhotoBase64 by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedTab, hasUnseenIssues, hasUnseenNotices) {
+        if (selectedTab == 0) {
+            onMarkIssuesSeen()
+        } else {
+            onMarkNoticesSeen()
+        }
+    }
 
     val openCount = remember(issues) { issues.count { it.isOpen || it.isInProgress } }
     val filteredIssues = remember(issues, issueFilter) {
@@ -160,6 +173,9 @@ fun OwnerCommsScreen(
                                 text = if (isHindi) "शिकायतें ($openCount)" else "Issues ($openCount)",
                                 fontWeight = FontWeight.Bold
                             )
+                            if (hasUnseenIssues) {
+                                UnseenGreenDot(size = 8.dp, tag = "owner_comms_issues_dot")
+                            }
                         }
                     }
                 )
@@ -177,6 +193,9 @@ fun OwnerCommsScreen(
                                 text = if (isHindi) "सूचनाएं (${notices.size})" else "Notices (${notices.size})",
                                 fontWeight = FontWeight.Bold
                             )
+                            if (hasUnseenNotices) {
+                                UnseenGreenDot(size = 8.dp, tag = "owner_comms_notices_dot")
+                            }
                         }
                     }
                 )

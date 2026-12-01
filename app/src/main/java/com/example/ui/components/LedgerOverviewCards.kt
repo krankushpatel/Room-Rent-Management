@@ -30,17 +30,14 @@ import com.example.viewmodel.LedgerOverviewState
 
 @Composable
 fun LedgerOverviewCards(
-    state: LedgerOverviewState,
-    onCollectPaymentClick: () -> Unit,
-    onAddBillClick: () -> Unit
+    state: LedgerOverviewState
 ) {
     val colors = AppTheme.colors
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)
     ) {
         // UNIFIED MAIN KPI CARD WITH COLLECTION GAUGE
         Card(
@@ -56,7 +53,7 @@ fun LedgerOverviewCards(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -124,119 +121,6 @@ fun LedgerOverviewCards(
                             textAlign = TextAlign.End
                         )
                     }
-                }
-
-                // Bottom mini strip: Occupancy & Collection Rate
-                HorizontalDivider(color = colors.borderLight)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Rooms: ${state.activeRentersCount}/${state.totalRoomsCount} Occupied",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textMuted
-                    )
-                    Text(
-                        text = "Collection Rate: ${"%.0f".format(state.collectionPercentage)}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (state.collectionPercentage >= 75) colors.rentPaidText else colors.accentBlue
-                    )
-                }
-            }
-        }
-
-        // QUICK ACTION BUTTONS ROW (Collect Rent | Add Bill)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Collect Rent - Primary Emerald Pill Button
-            Button(
-                onClick = onCollectPaymentClick,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("collect_payment_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.brandPrimary,
-                    contentColor = Color.White
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CurrencyRupee,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Collect Rent",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
-            // Add Bill - Secondary Accent Button
-            Button(
-                onClick = onAddBillClick,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("add_new_bill_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (colors.isDark) colors.surfaceVariant else Slate900,
-                    contentColor = Color.White
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.20f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Add Bill",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge
-                    )
                 }
             }
         }

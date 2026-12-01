@@ -46,6 +46,9 @@ fun RenterDrawerSheet(
     unreadNoticeCount: Int = 0,
     openIssueCount: Int = 0,
     hasAgreement: Boolean = false,
+    hasUnseenNotices: Boolean = false,
+    hasUnseenIssues: Boolean = false,
+    hasUnseenAgreement: Boolean = false,
     onOpenAgreement: () -> Unit = {},
     onOpenNotices: () -> Unit = {},
     onOpenIssues: () -> Unit = {},
@@ -259,12 +262,20 @@ fun RenterDrawerSheet(
                             },
                             label = {
                                 Column {
-                                    Text(
-                                        text = if (isHindi) "मेरा रेंट एग्रीमेंट" else "My Rent Agreement",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "मेरा रेंट एग्रीमेंट" else "My Rent Agreement",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        if (hasUnseenAgreement) {
+                                            UnseenGreenDot(size = 8.dp, tag = "drawer_renter_agreement_dot")
+                                        }
+                                    }
                                     Text(
                                         text = if (hasAgreement) {
                                             if (isHindi) "PDF देखें, डाउनलोड या स्वीकृत करें" else "View, download & acknowledge PDF"
@@ -309,12 +320,20 @@ fun RenterDrawerSheet(
                             },
                             label = {
                                 Column {
-                                    Text(
-                                        text = if (isHindi) "मालिक के नोटिस" else "Owner Notices",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "मालिक के नोटिस" else "Owner Notices",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        if (hasUnseenNotices) {
+                                            UnseenGreenDot(size = 8.dp, tag = "drawer_renter_notices_dot")
+                                        }
+                                    }
                                     Text(
                                         text = if (unreadNoticeCount > 0) {
                                             if (isHindi) "$unreadNoticeCount नए नोटिस पढ़ें" else "$unreadNoticeCount unread notice(s)"
@@ -356,12 +375,20 @@ fun RenterDrawerSheet(
                             },
                             label = {
                                 Column {
-                                    Text(
-                                        text = if (isHindi) "शिकायत दर्ज करें / स्टेटस" else "Raise Issue / Maintenance",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "शिकायत दर्ज करें / स्टेटस" else "Raise Issue / Maintenance",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary
+                                        )
+                                        if (hasUnseenIssues) {
+                                            UnseenGreenDot(size = 8.dp, tag = "drawer_renter_issues_dot")
+                                        }
+                                    }
                                     Text(
                                         text = if (openIssueCount > 0) {
                                             if (isHindi) "$openIssueCount सक्रिय शिकायतें ट्रैक करें" else "Track $openIssueCount active issue(s)"

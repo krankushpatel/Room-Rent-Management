@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.*
 import com.example.viewmodel.RentViewModel
+import com.example.viewmodel.UnseenSection
 import kotlinx.coroutines.launch
 
 enum class NavigationTab {
@@ -213,10 +215,23 @@ fun MainAppScreen(
     val ownerIssues by viewModel.ownerIssues.collectAsStateWithLifecycle()
     val ownerNotices by viewModel.ownerNotices.collectAsStateWithLifecycle()
     val openIssueCount by viewModel.openIssueCount.collectAsStateWithLifecycle()
+    val ownerUnseenState by viewModel.ownerUnseenState.collectAsStateWithLifecycle()
     val isAgreementUploading by viewModel.isAgreementUploading.collectAsStateWithLifecycle()
     val isCommsActionLoading by viewModel.isCommsActionLoading.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncStatus by viewModel.lastSyncStatus.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        selectedTab,
+        ownerUnseenState.hasUnseenRenters,
+        ownerUnseenState.hasUnseenBills
+    ) {
+        when (selectedTab) {
+            NavigationTab.RENTERS -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_RENTERS)
+            NavigationTab.BILLS -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_BILLS)
+            else -> Unit
+        }
+    }
 
     // Dialog State Flags
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -235,8 +250,12 @@ fun MainAppScreen(
     var selectedCollectRenter by remember { mutableStateOf<RenterEntity?>(null) }
     var renterToEdit by remember { mutableStateOf<RenterEntity?>(null) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showPropertyInfoHubDialog by remember { mutableStateOf(false) }
+    var showRentersDataHubDialog by remember { mutableStateOf(false) }
     var showPropertyCodeDialog by remember { mutableStateOf(false) }
     var showPropertyLocationDialog by remember { mutableStateOf(false) }
+    var rentersInitialFilter by remember { mutableStateOf("ALL") }
+    var rentersFilterNonce by remember { mutableIntStateOf(0) }
     var showOwnerComms by remember { mutableStateOf(false) }
     var ownerCommsInitialTab by remember { mutableIntStateOf(0) }
     var agreementDialogRenter by remember { mutableStateOf<RenterEntity?>(null) }
@@ -326,6 +345,13 @@ fun MainAppScreen(
             onOpenDeleteAccount = { showDeleteAccountConfirmDialog = true }
         )
     } else {
+        BackHandler(enabled = drawerState.isOpen || selectedTab != NavigationTab.DASHBOARD) {
+            when {
+                drawerState.isOpen -> scope.launch { drawerState.close() }
+                selectedTab != NavigationTab.DASHBOARD -> selectedTab = NavigationTab.DASHBOARD
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
@@ -337,67 +363,37 @@ fun MainAppScreen(
                     landlordUpiId = landlordUpiId,
                     userEmail = currentUser?.email ?: "",
                     isGuest = currentUser?.isGuest ?: false,
-                    isSyncing = isSyncing,
-                    lastSyncStatus = lastSyncStatus,
-                    isGoogleDriveEnabled = isGoogleDriveEnabled,
-                    hasDrivePermission = hasDrivePermission,
-                    onToggleGoogleDrive = { enabled ->
-                        viewModel.setGoogleDriveSyncEnabled(enabled)
-                        if (enabled && !hasDrivePermission) {
-                            launchDriveConsent()
-                        }
-                    },
                     selectedLanguage = selectedLanguage,
+                    ownerPropertyCode = ownerPropertyCode,
+                    propertyLocation = ownerPropertyLocation,
+                    openIssueCount = openIssueCount,
+                    hasUnseenComms = ownerUnseenState.hasUnseenDashboardComms,
+                    pastTenantsCount = pastTenants.size,
                     currentThemeMode = appThemeMode,
                     onThemeModeSelect = { viewModel.setAppThemeMode(it) },
                     onOpenProfile = {
                         scope.launch { drawerState.close() }
                         showProfileDialog = true
                     },
-                    onOpenSettings = {
-                        scope.launch { drawerState.close() }
-                        showSettingsDialog = true
-                    },
-                    onOpenExportData = {
-                        scope.launch { drawerState.close() }
-                        showExportDataDialog = true
-                    },
-                    onOpenPastTenants = {
-                        scope.launch { drawerState.close() }
-                        showPastTenantsDialog = true
-                    },
-                    ownerPropertyCode = ownerPropertyCode,
-                    onOpenPropertyCode = {
+                    onOpenPropertyInfo = {
                         scope.launch { drawerState.close() }
                         if (ownerPropertyCode.isBlank()) {
                             viewModel.ensureOwnerPropertyCode()
                         }
-                        showPropertyCodeDialog = true
+                        showPropertyInfoHubDialog = true
                     },
-                    propertyLocation = ownerPropertyLocation,
-                    onOpenPropertyLocation = {
-                        scope.launch { drawerState.close() }
-                        showPropertyLocationDialog = true
-                    },
-                    openIssueCount = openIssueCount,
                     onOpenComms = { initialTab ->
                         scope.launch { drawerState.close() }
                         ownerCommsInitialTab = initialTab
                         showOwnerComms = true
                     },
-                    onDeleteAccount = {
+                    onOpenRentersData = {
                         scope.launch { drawerState.close() }
-                        showDeleteAccountConfirmDialog = true
+                        showRentersDataHubDialog = true
                     },
-                    onSyncNow = {
-                        viewModel.syncNow { success, msg ->
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onRestoreNow = {
-                        viewModel.restoreFromCloudNow { success, msg ->
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                    onOpenSettings = {
+                        scope.launch { drawerState.close() }
+                        showSettingsDialog = true
                     },
                     onSignOut = {
                         scope.launch { drawerState.close() }
@@ -427,7 +423,17 @@ fun MainAppScreen(
                             NavigationRailItem(
                                 selected = selectedTab == NavigationTab.DASHBOARD,
                                 onClick = { selectedTab = NavigationTab.DASHBOARD },
-                                icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (ownerUnseenState.hasUnseenDashboardComms) {
+                                                UnseenGreenDot(size = 8.dp, tag = "owner_rail_dashboard_dot")
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Home, contentDescription = "Dashboard")
+                                    }
+                                },
                                 label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -440,7 +446,17 @@ fun MainAppScreen(
                             NavigationRailItem(
                                 selected = selectedTab == NavigationTab.RENTERS,
                                 onClick = { selectedTab = NavigationTab.RENTERS },
-                                icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (ownerUnseenState.hasUnseenRenters) {
+                                                UnseenGreenDot(size = 8.dp, tag = "owner_rail_renters_dot")
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.People, contentDescription = "Renters")
+                                    }
+                                },
                                 label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -453,7 +469,17 @@ fun MainAppScreen(
                             NavigationRailItem(
                                 selected = selectedTab == NavigationTab.BILLS,
                                 onClick = { selectedTab = NavigationTab.BILLS },
-                                icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (ownerUnseenState.hasUnseenBills) {
+                                                UnseenGreenDot(size = 8.dp, tag = "owner_rail_bills_dot")
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ReceiptLong, contentDescription = "Bills")
+                                    }
+                                },
                                 label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -481,6 +507,8 @@ fun MainAppScreen(
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
+                                            } else if (ownerUnseenState.hasUnseenApprovals) {
+                                                UnseenGreenDot(size = 8.dp, tag = "owner_rail_approve_dot")
                                             }
                                         }
                                     ) {
@@ -499,7 +527,17 @@ fun MainAppScreen(
                             NavigationRailItem(
                                 selected = selectedTab == NavigationTab.REPORTS,
                                 onClick = { selectedTab = NavigationTab.REPORTS },
-                                icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (ownerUnseenState.hasUnseenReports) {
+                                                UnseenGreenDot(size = 8.dp, tag = "owner_rail_reports_dot")
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Assessment, contentDescription = "Reports")
+                                    }
+                                },
                                 label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -537,7 +575,17 @@ fun MainAppScreen(
                                             NavigationBarItem(
                                                 selected = selectedTab == NavigationTab.DASHBOARD,
                                                 onClick = { selectedTab = NavigationTab.DASHBOARD },
-                                                icon = { Icon(Icons.Default.Home, contentDescription = "Dashboard") },
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (ownerUnseenState.hasUnseenDashboardComms) {
+                                                                UnseenGreenDot(size = 8.dp, tag = "owner_nav_dashboard_dot")
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Default.Home, contentDescription = "Dashboard")
+                                                    }
+                                                },
                                                 label = { Text(if (selectedLanguage == "HI") "डैशबोर्ड" else "Dashboard", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -551,7 +599,17 @@ fun MainAppScreen(
                                             NavigationBarItem(
                                                 selected = selectedTab == NavigationTab.RENTERS,
                                                 onClick = { selectedTab = NavigationTab.RENTERS },
-                                                icon = { Icon(Icons.Default.People, contentDescription = "Renters") },
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (ownerUnseenState.hasUnseenRenters) {
+                                                                UnseenGreenDot(size = 8.dp, tag = "owner_nav_renters_dot")
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Default.People, contentDescription = "Renters")
+                                                    }
+                                                },
                                                 label = { Text(if (selectedLanguage == "HI") "किरायेदार" else "Renters", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -565,7 +623,17 @@ fun MainAppScreen(
                                             NavigationBarItem(
                                                 selected = selectedTab == NavigationTab.BILLS,
                                                 onClick = { selectedTab = NavigationTab.BILLS },
-                                                icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Bills") },
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (ownerUnseenState.hasUnseenBills) {
+                                                                UnseenGreenDot(size = 8.dp, tag = "owner_nav_bills_dot")
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Default.ReceiptLong, contentDescription = "Bills")
+                                                    }
+                                                },
                                                 label = { Text(if (selectedLanguage == "HI") "बिलिंग" else "Bills", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -594,6 +662,8 @@ fun MainAppScreen(
                                                                         fontWeight = FontWeight.Bold
                                                                     )
                                                                 }
+                                                            } else if (ownerUnseenState.hasUnseenApprovals) {
+                                                                UnseenGreenDot(size = 8.dp, tag = "owner_nav_approve_dot")
                                                             }
                                                         }
                                                     ) {
@@ -613,7 +683,17 @@ fun MainAppScreen(
                                             NavigationBarItem(
                                                 selected = selectedTab == NavigationTab.REPORTS,
                                                 onClick = { selectedTab = NavigationTab.REPORTS },
-                                                icon = { Icon(Icons.Default.Assessment, contentDescription = "Reports") },
+                                                icon = {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            if (ownerUnseenState.hasUnseenReports) {
+                                                                UnseenGreenDot(size = 8.dp, tag = "owner_nav_reports_dot")
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Default.Assessment, contentDescription = "Reports")
+                                                    }
+                                                },
                                                 label = { Text(if (selectedLanguage == "HI") "रिपोर्ट्स" else "Reports", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) },
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = colors.navBarSelectedIcon,
@@ -639,26 +719,14 @@ fun MainAppScreen(
                                 NavigationTab.DASHBOARD -> DashboardScreen(
                                     overviewState = overviewState,
                                     renters = renters,
-                                    bills = bills,
+                                    rooms = rooms,
                                     landlordName = landlordName,
                                     landlordPhotoUrl = landlordPhotoUrl,
-                                    landlordUpiId = landlordUpiId,
                                     selectedLanguage = selectedLanguage,
-                                    onCollectPaymentClick = {
-                                        selectedCollectRenter = null
-                                        showCollectPaymentDialog = true
-                                    },
-                                    onAddBillClick = { showAddBillDialog = true },
-                                    onAddRenterClick = {
-                                        preSelectedRoomNumberForAdd = null
-                                        showAddRenterDialog = true
-                                    },
-                                    onRenterCollectClick = { renter ->
-                                        selectedCollectRenter = renter
-                                        showCollectPaymentDialog = true
-                                    },
-                                    onRenterHistoryClick = { renter ->
-                                        selectedHistoryRenterId = renter.id
+                                    onNavigateToRentersFilter = { targetFilter ->
+                                        rentersInitialFilter = targetFilter
+                                        rentersFilterNonce++
+                                        selectedTab = NavigationTab.RENTERS
                                     },
                                     onProfileIconClick = {
                                         scope.launch { drawerState.open() }
@@ -670,12 +738,12 @@ fun MainAppScreen(
                                     hasDrivePermission = hasDrivePermission,
                                     onLinkGoogleDrive = launchDriveConsent,
                                     openIssueCount = openIssueCount,
-                                    onOpenComms = if (currentUser?.isGuest != true) {
-                                        { tab ->
-                                            ownerCommsInitialTab = tab
-                                            showOwnerComms = true
-                                        }
-                                    } else null
+                                    hasUnseenIssues = ownerUnseenState.hasUnseenIssues,
+                                    hasUnseenNotices = ownerUnseenState.hasUnseenNotices,
+                                    onOpenComms = { tab ->
+                                        ownerCommsInitialTab = tab
+                                        showOwnerComms = true
+                                    }
                                 )
 
                                 NavigationTab.RENTERS -> RentersDirectoryScreen(
@@ -683,6 +751,8 @@ fun MainAppScreen(
                                     rooms = rooms,
                                     bills = bills,
                                     selectedLanguage = selectedLanguage,
+                                    initialFilter = rentersInitialFilter,
+                                    filterSelectionNonce = rentersFilterNonce,
                                     onAddRenterClick = { roomNum ->
                                         preSelectedRoomNumberForAdd = roomNum
                                         showAddRenterDialog = true
@@ -779,6 +849,16 @@ fun MainAppScreen(
                                 viewModel.declineVacateRequest(vacateReq, reason) { _, msg ->
                                     android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            hasUnseenMeterSubs = ownerUnseenState.hasUnseenMeterSubs,
+                            hasUnseenJoinReqs = ownerUnseenState.hasUnseenJoinReqs,
+                            hasUnseenVacateReqs = ownerUnseenState.hasUnseenVacateReqs,
+                            onSubTabViewed = { subTab ->
+                                when (subTab) {
+                                    0 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_METER_SUBS)
+                                    1 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_JOIN_REQS)
+                                    2 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_VACATE_REQS)
+                                }
                             }
                         )
 
@@ -795,6 +875,18 @@ fun MainAppScreen(
                             onAddExpenseClick = { showAddExpenseDialog = true },
                             onDeleteExpenseClick = { expense ->
                                 viewModel.deleteExpense(expense)
+                            },
+                            hasUnseenPnl = ownerUnseenState.hasUnseenReportsPnl,
+                            hasUnseenElectricity = ownerUnseenState.hasUnseenReportsElectricity,
+                            hasUnseenPayments = ownerUnseenState.hasUnseenReportsPayments,
+                            hasUnseenExpenses = ownerUnseenState.hasUnseenReportsExpenses,
+                            onSubTabViewed = { subTab ->
+                                when (subTab) {
+                                    0 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_REPORTS_PNL)
+                                    1 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_REPORTS_ELEC)
+                                    2 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_REPORTS_PAYMENTS)
+                                    3 -> viewModel.markOwnerSectionSeen(UnseenSection.OWNER_REPORTS_EXPENSES)
+                                }
                             }
                         )
                     }
@@ -877,7 +969,11 @@ fun MainAppScreen(
                     },
                     onDeleteNotice = { noticeId, onRes ->
                         viewModel.deleteOwnerNotice(noticeId, onRes)
-                    }
+                    },
+                    hasUnseenIssues = ownerUnseenState.hasUnseenIssues,
+                    hasUnseenNotices = ownerUnseenState.hasUnseenNotices,
+                    onMarkIssuesSeen = { viewModel.markOwnerSectionSeen(UnseenSection.OWNER_ISSUES) },
+                    onMarkNoticesSeen = { viewModel.markOwnerSectionSeen(UnseenSection.OWNER_NOTICES) }
                 )
             }
         }
@@ -955,10 +1051,60 @@ fun MainAppScreen(
         )
     }
 
+    if (showPropertyInfoHubDialog) {
+        PropertyInfoHubDialog(
+            ownerPropertyCode = ownerPropertyCode,
+            propertyLocation = ownerPropertyLocation,
+            selectedLanguage = selectedLanguage,
+            onOpenPropertyCode = {
+                showPropertyInfoHubDialog = false
+                if (ownerPropertyCode.isBlank()) {
+                    viewModel.ensureOwnerPropertyCode()
+                }
+                showPropertyCodeDialog = true
+            },
+            onOpenPropertyLocation = {
+                showPropertyInfoHubDialog = false
+                showPropertyLocationDialog = true
+            },
+            onDismiss = { showPropertyInfoHubDialog = false }
+        )
+    }
+
+    if (showRentersDataHubDialog) {
+        RentersDataHubDialog(
+            pastTenantsCount = pastTenants.size,
+            activeRentersCount = renters.count { it.status == "ACTIVE" },
+            selectedLanguage = selectedLanguage,
+            onOpenPastTenants = {
+                showRentersDataHubDialog = false
+                showPastTenantsDialog = true
+            },
+            onOpenExportData = {
+                showRentersDataHubDialog = false
+                showExportDataDialog = true
+            },
+            onDismiss = { showRentersDataHubDialog = false }
+        )
+    }
+
     if (showSettingsDialog) {
         SettingsDialog(
             selectedLanguage = selectedLanguage,
             onLanguageSelect = { viewModel.setLanguage(it) },
+            isGuest = currentUser?.isGuest ?: false,
+            isSyncing = isSyncing,
+            lastSyncStatus = lastSyncStatus,
+            onSyncNow = {
+                viewModel.syncNow { _, msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRestoreNow = {
+                viewModel.restoreFromCloudNow { _, msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
             isGoogleDriveEnabled = isGoogleDriveEnabled,
             onToggleGoogleDrive = { enabled ->
                 viewModel.setGoogleDriveSyncEnabled(enabled)
@@ -992,13 +1138,9 @@ fun MainAppScreen(
                 ).show()
             },
             onBackupToDrive = {
-                viewModel.backupAllDataToGoogleDrive(activity) { success, msg ->
+                viewModel.backupAllDataToGoogleDrive(activity) { _, msg ->
                     android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
-            },
-            onExportData = {
-                showSettingsDialog = false
-                showExportDataDialog = true
             },
             onClearAllData = {
                 viewModel.clearAllData()
@@ -1008,6 +1150,10 @@ fun MainAppScreen(
                     if (selectedLanguage == "HI") "स्थानीय ऐप डेटा साफ़ कर दिया गया।" else "Local app data cleared.",
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
+            },
+            onDeleteAccount = {
+                showSettingsDialog = false
+                showDeleteAccountConfirmDialog = true
             },
             onDismiss = { showSettingsDialog = false }
         )

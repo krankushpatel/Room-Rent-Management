@@ -65,6 +65,7 @@ import com.example.ui.components.VacateRequestApprovalCard
 import com.example.ui.components.AppEmptyState
 import com.example.ui.components.AppStatusPill
 import com.example.ui.components.RenterAvatarView
+import com.example.ui.components.UnseenGreenDot
 import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.*
 import com.example.util.FileCompressionUtils
@@ -93,13 +94,26 @@ fun ApproveScreen(
     onApproveMeterAsBill: (MeterSubmissionItem, String) -> Unit,
     onRejectMeterSubmission: (MeterSubmissionItem, String) -> Unit,
     onApproveVacateRequest: (VacateRequestItem, Boolean, Double, Double, String) -> Unit = { _, _, _, _, _ -> },
-    onDeclineVacateRequest: (VacateRequestItem, String) -> Unit = { _, _ -> }
+    onDeclineVacateRequest: (VacateRequestItem, String) -> Unit = { _, _ -> },
+    hasUnseenMeterSubs: Boolean = false,
+    hasUnseenJoinReqs: Boolean = false,
+    hasUnseenVacateReqs: Boolean = false,
+    onSubTabViewed: (Int) -> Unit = {}
 ) {
     val isHindi = selectedLanguage == "HI"
     val colors = AppTheme.colors
 
     // 0 = Meter Bills, 1 = New Renters, 2 = Vacate Notices
     var selectedSubTab by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(
+        selectedSubTab,
+        hasUnseenMeterSubs,
+        hasUnseenJoinReqs,
+        hasUnseenVacateReqs
+    ) {
+        onSubTabViewed(selectedSubTab)
+    }
 
     // Modal Dialog States
     var joinToApprove by remember { mutableStateOf<JoinRequestItem?>(null) }
@@ -174,7 +188,7 @@ fun ApproveScreen(
                         text = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = if (isHindi) "मीटर बिल" else "Meter Bills",
@@ -196,6 +210,9 @@ fun ApproveScreen(
                                         )
                                     }
                                 }
+                                if (hasUnseenMeterSubs) {
+                                    UnseenGreenDot(size = 8.dp, tag = "approve_subtab_meter_dot")
+                                }
                             }
                         }
                     )
@@ -207,7 +224,7 @@ fun ApproveScreen(
                         text = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = if (isHindi) "नए किरायेदार" else "New Renters",
@@ -229,6 +246,9 @@ fun ApproveScreen(
                                         )
                                     }
                                 }
+                                if (hasUnseenJoinReqs) {
+                                    UnseenGreenDot(size = 8.dp, tag = "approve_subtab_join_dot")
+                                }
                             }
                         }
                     )
@@ -240,7 +260,7 @@ fun ApproveScreen(
                         text = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = if (isHindi) "खाली करें" else "Vacate",
@@ -261,6 +281,9 @@ fun ApproveScreen(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
+                                }
+                                if (hasUnseenVacateReqs) {
+                                    UnseenGreenDot(size = 8.dp, tag = "approve_subtab_vacate_dot")
                                 }
                             }
                         }

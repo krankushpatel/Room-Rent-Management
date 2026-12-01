@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.OwnerNoticeItem
 import com.example.data.model.TenantIssueItem
+import com.example.ui.components.UnseenGreenDot
 import com.example.ui.components.appThemeOutlinedTextFieldColors
 import com.example.ui.theme.AppTheme
 import java.text.SimpleDateFormat
@@ -53,7 +54,10 @@ fun RenterCommsScreen(
     onMarkNoticesSeen: () -> Unit,
     onBack: () -> Unit,
     onRaiseIssue: (category: String, urgency: String, title: String, description: String, photoUri: String?, onResult: (Boolean, String) -> Unit) -> Unit,
-    onCancelOpenIssue: (ownerUid: String, issueId: String, onResult: (Boolean, String) -> Unit) -> Unit
+    onCancelOpenIssue: (ownerUid: String, issueId: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    hasUnseenNotices: Boolean = false,
+    hasUnseenIssues: Boolean = false,
+    onMarkIssuesSeen: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -65,9 +69,11 @@ fun RenterCommsScreen(
     var showRaiseIssueDialog by remember { mutableStateOf(false) }
     var previewPhotoBase64 by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selectedTab, notices.size) {
-        if (selectedTab == 0 && notices.isNotEmpty()) {
+    LaunchedEffect(selectedTab, hasUnseenNotices, hasUnseenIssues, notices.size, issues.size) {
+        if (selectedTab == 0 && (hasUnseenNotices || notices.isNotEmpty())) {
             onMarkNoticesSeen()
+        } else if (selectedTab == 1 && (hasUnseenIssues || issues.isNotEmpty())) {
+            onMarkIssuesSeen()
         }
     }
 
@@ -147,6 +153,9 @@ fun RenterCommsScreen(
                                 text = if (isHindi) "सूचनाएं (${notices.size})" else "Notices (${notices.size})",
                                 fontWeight = FontWeight.Bold
                             )
+                            if (hasUnseenNotices) {
+                                UnseenGreenDot(size = 8.dp, tag = "renter_comms_notices_dot")
+                            }
                         }
                     }
                 )
@@ -164,6 +173,9 @@ fun RenterCommsScreen(
                                 text = if (isHindi) "मेरी शिकायतें (${issues.size})" else "My Issues (${issues.size})",
                                 fontWeight = FontWeight.Bold
                             )
+                            if (hasUnseenIssues) {
+                                UnseenGreenDot(size = 8.dp, tag = "renter_comms_issues_dot")
+                            }
                         }
                     }
                 )
